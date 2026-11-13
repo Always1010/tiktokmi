@@ -6,7 +6,6 @@ import android.os.Looper;
 import javax.net.ssl.HttpsURLConnection;
 import java.io.*;
 import java.net.URL;
-import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -19,7 +18,8 @@ final class LabJobs {
         void check()throws Failure{if(cancelled||Thread.currentThread().isInterrupted())throw new Failure("已取消；已完成的字幕会保留");if(System.nanoTime()>deadline)throw new Failure("任务超时；已完成的字幕会保留，请手动重试");}
         synchronized void attach(HttpsURLConnection c)throws Failure{check();connection=c;}
         synchronized void detach(HttpsURLConnection c){if(connection==c)connection=null;}
-        void cancel(){cancelled=true;Thread t=thread;if(t!=null)t.interrupt();HttpsURLConnection c=connection;if(c!=null)DISCONNECT.execute(c::disconnect);}
+        synchronized void finished(){thread=null;}
+        synchronized void cancel(){cancelled=true;Thread t=thread;if(t!=null)t.interrupt();HttpsURLConnection c=connection;if(c!=null)DISCONNECT.execute(c::disconnect);}
     }
     private static final ThreadFactory THREADS=r->{Thread t=new Thread(r,"mi-lab-worker");t.setDaemon(true);return t;};
     private static final ThreadPoolExecutor WORKERS=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(6),THREADS,new ThreadPoolExecutor.AbortPolicy());
@@ -39,10 +39,11 @@ final class LabJobs {
     static synchronized String kind(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.kind;}
     static void cancel(LabRecord record){Job j;synchronized(LabJobs.class){j=JOBS.get(record.key());if(j==null||!j.busy)return;j.status="正在取消";}j.ctl.cancel();changed();}
     static void generate(Context context,LabRecord record){start(context,record,"subtitles",(c,j)->{ensureSubtitles(c,j);});}
-    static void summarize(Context context,LabRecord record,boolean visual){start(context,record,visual?"visual":"summary",(c,j)->analyze(c,j,null,visual));}
+    static void summarize(Context context,LabRecord record,boolean visual){summarize(context,record,visual,false);}
+    static void summarize(Context context,LabRecord record,boolean visual,boolean regenerate){start(context,record,visual?"visual":"summary",(c,j)->analyze(c,j,null,visual,regenerate));}
     static void ask(Context context,LabRecord record,String question,boolean visual){
         final String q=question==null?"":question.trim();if(q.isEmpty()||q.length()>4000)return;
-        start(context,record,"question",(c,j)->analyze(c,j,q,visual));
+        start(context,record,"question",(c,j)->analyze(c,j,q,visual,false));
     }
     static void download(Context context,LabRecord record){start(context,record,"download",(c,j)->{
         LabRecord current=LabStore.remember(c,j.snapshot);File saved=LabStore.video(c,current);if(saved.isFile()&&saved.length()>0)return;
@@ -57,7 +58,7 @@ final class LabJobs {
             job.ctl.thread=Thread.currentThread();
             try{job.ctl.check();LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
             catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
-            finally{job.ctl.thread=null;job.busy=false;Thread.interrupted();changed();}
+            finally{job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
         });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.busy=false;}
         changed();
     }
@@ -110,26 +111,21 @@ final class LabJobs {
         return record;
     }
     private static String transcript(List<LabCue> cues){StringBuilder text=new StringBuilder();for(LabCue cue:cues)if(!cue.text.isEmpty()){if(text.length()>0)text.append('\n');text.append(cue.text);}return text.toString();}
-    private static void analyze(Context c,Job job,String question,boolean visual)throws Exception{
+    private static void analyze(Context c,Job job,String question,boolean visual,boolean regenerate)throws Exception{
+        // Saved results belong to the video, even after settings or source URLs change.
+        LabRecord saved=current(c,job);
+        if(question==null&&!regenerate&&!(visual?saved.visualSummary:saved.summary).isEmpty())return;
         // Every entry point shares the persisted subtitle state and its partial checkpoints.
         LabRecord record=ensureSubtitles(c,job);job.ctl.check();
         if(!record.bilingualComplete())throw new Failure("双语字幕尚未完成，请重试");
-        String fingerprint=fingerprint(record,LabConfig.model(c),visual);File marker=new File(LabStore.directory(c,record.scope,record.id),visual?"visual-input.sha256":"summary-input.sha256");
-        String cached=visual?record.visualSummary:record.summary;
-        if(question==null&&!cached.isEmpty()&&marker.isFile()&&marker.length()<256&&fingerprint.equals(new String(LabAudio.read(marker,256),"UTF-8")))return;
+        String model=LabConfig.model(c);
         org.json.JSONArray frames=null;if(visual){stage(job,"正在抽取视频画面",91);frames=LabAudio.frames(media(c,record,job),record.durationMs,job.ctl);}
-        stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=client(c,job).analyze(record,question,frames);job.ctl.check();
+        stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=new LabOpenAi(LabConfig.key(c),model,job.ctl).analyze(record,question,frames);job.ctl.check();
         if(question!=null){LabStore.update(c,record.scope,record.id,r->{r.messages.add(new LabRecord.Message("user",question));r.messages.add(new LabRecord.Message("assistant",answer));while(r.messages.size()>80)r.messages.remove(0);});}
         else{
-            marker.delete();LabStore.update(c,record.scope,record.id,r->{if(visual)r.visualSummary=answer;else r.summary=answer;});
-            try(OutputStream out=new FileOutputStream(marker)){out.write(fingerprint.getBytes("UTF-8"));}
+            LabStore.update(c,record.scope,record.id,r->{if(visual)r.visualSummary=answer;else r.summary=answer;});
         }
         changed();
-    }
-    private static String fingerprint(LabRecord record,String model,boolean visual)throws Exception{
-        MessageDigest hash=MessageDigest.getInstance("SHA-256");hash.update(("v1\n"+model+"\n"+visual+"\n"+record.mediaHash+"\n"+record.title).getBytes("UTF-8"));
-        for(LabCue cue:record.cues)hash.update(("\n"+cue.id+":"+cue.startMs+":"+cue.endMs+":"+cue.text+"\n"+cue.translation).getBytes("UTF-8"));
-        StringBuilder text=new StringBuilder();for(byte b:hash.digest())text.append(String.format(Locale.US,"%02x",b&255));return text.toString();
     }
     private static File media(Context c,LabRecord record,Job job)throws Exception{
         File saved=LabStore.video(c,record);if(saved.isFile()&&saved.length()>0)return saved;

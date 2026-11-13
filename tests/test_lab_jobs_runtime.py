@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''package mi.tiktokmi;
 import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
 public class Test {
- static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video";
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="";
  static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
  static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
  static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
@@ -20,7 +20,7 @@ public class Test {
  static class Connection extends HttpsURLConnection {
   final ByteArrayOutputStream posted=new ByteArrayOutputStream();int code;String result;
   Connection(URL u){super(u);}
-  public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
+  volatile boolean disconnected;public void connect(){}public void disconnect(){disconnected=true;}public boolean usingProxy(){return false;}
   public String getCipherSuite(){return "test";}public java.security.cert.Certificate[] getLocalCertificates(){return null;}public java.security.cert.Certificate[] getServerCertificates(){return null;}
   public OutputStream getOutputStream(){return posted;}
   public int getContentLength(){return url.getHost().equals("cdn.example")?1:-1;}
@@ -45,10 +45,21 @@ public class Test {
    }
    JSONObject request=new JSONObject(posted.toString("UTF-8"));check(Boolean.FALSE.equals(request.get("store")),"responses must disable storage");
    if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
-   else{analysis++;check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
+   else{analysis++;requestedModel=request.getString("model");check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
    code=200;return code;
   }catch(Exception e){throw new IOException(e);}}
   public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(url.getHost().equals("cdn.example")?new byte[]{1}:result.getBytes("UTF-8"));}
+ }
+ static void cancellationDuringAttach()throws Exception{
+  LabJobs.Control ctl=new LabJobs.Control();Connection connection=new Connection(new URL("https://cdn.example/cancel"));
+  java.util.concurrent.CountDownLatch checking=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+  Thread attaching=new Thread(){public boolean isInterrupted(){checking.countDown();try{release.await();}catch(InterruptedException ignored){}return false;}public void run(){try{ctl.attach(connection);}catch(LabJobs.Failure expected){}}};
+  attaching.start();check(checking.await(2,java.util.concurrent.TimeUnit.SECONDS),"connection reaches the cancellation check");
+  Thread cancelling=new Thread(ctl::cancel);cancelling.start();long until=System.nanoTime()+2_000_000_000L;
+  try{while(cancelling.getState()!=Thread.State.BLOCKED&&cancelling.getState()!=Thread.State.TERMINATED){if(System.nanoTime()>until)throw new AssertionError("cancel thread did not start");Thread.sleep(1);}}
+  finally{release.countDown();}attaching.join(2000);cancelling.join(2000);
+  until=System.nanoTime()+2_000_000_000L;while(!connection.disconnected&&System.nanoTime()<until)Thread.sleep(1);
+  check(ctl.cancelled&&connection.disconnected,"cancellation racing connection registration always disconnects the request");
  }
  static android.content.Context context;
  static LabRecord video(String id)throws Exception{activeId=id;LabRecord r=new LabRecord();r.scope="account";r.id=id;LabStore.remember(context,r);try(FileOutputStream out=new FileOutputStream(LabStore.video(context,r))){out.write(1);}return r;}
@@ -91,7 +102,19 @@ public class Test {
   for(String bad:new String[]{"{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":3,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":8,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"}]}","{\"cues\":[{\"id\":\"3\",\"translation\":\"甲\"},{\"id\":7,\"translation\":\"乙\"}]}"}){
    try{LabOpenAi.parseTranslations(new JSONObject(bad),expected);throw new AssertionError("accepted mismatched IDs");}catch(LabJobs.Failure good){}
   }
-  LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");
+  activeId="video";LabConfig.answerModel="first-model";LabAudio.switchModel=true;expectImages=true;int beforeModel=analysis;
+  LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+1&&requestedModel.equals("first-model"),"explicit regeneration captures the model before extracting frames");
+  LabAudio.switchModel=false;LabJobs.summarize(context,snap,true);done(snap);check(analysis==beforeModel+1,"changing the model does not invalidate a saved result");
+  LabRecord otherEntry=new LabRecord();otherEntry.scope=snap.scope;otherEntry.id=snap.id;otherEntry.title="Updated title";otherEntry.sources.add("https://cdn.example/new-address.mp4");
+  int oldSpeech=speech,oldTranslation=translation,oldFrames=LabAudio.frameCalls;LabConfig.keyAvailable=false;
+  LabStore.clearWork(context);LabStore.removeVideo(context,snap);
+  LabJobs.generate(context,otherEntry);done(otherEntry);LabJobs.summarize(context,otherEntry,false);done(otherEntry);LabJobs.summarize(context,otherEntry,true);done(otherEntry);
+  check(analysis==beforeModel+1&&speech==oldSpeech&&translation==oldTranslation&&LabAudio.frameCalls==oldFrames&&LabJobs.status(otherEntry).equals("已完成"),"another entry with refreshed metadata reuses subtitles and both summaries without credentials or cached media");
+  check(LabStore.get(context,snap.scope,snap.id).sources.equals(otherEntry.sources),"a new entry refreshes download URLs without replacing saved results");
+  LabConfig.keyAvailable=true;failAnalysis=true;
+  LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+2&&LabStore.get(context,snap.scope,snap.id).visualSummary.equals("saved answer")&&!LabJobs.status(snap).equals("已完成"),"failed explicit regeneration preserves the saved summary");
+  LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+3&&requestedModel.equals("second-model")&&LabJobs.status(snap).equals("已完成"),"explicit retry uses the new model and reuses subtitles");expectImages=false;
+  LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");cancellationDuringAttach();
  }
 }'''
 
@@ -108,15 +131,15 @@ class LabJobsRuntimeTest(unittest.TestCase):
             "android/content/Context.java": """package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public Context getApplicationContext(){return this;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}""",
             "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
             "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper l){}public void post(Runnable r){r.run();}}",
-            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static String selected=\"whisper-1\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){return \"test-key\";}static String model(android.content.Context c){return \"test-model\";}}",
+            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return \"test-key\";}static String model(android.content.Context c){return answerModel;}}",
             "mi/tiktokmi/LabAudio.java": """package mi.tiktokmi;import java.io.*;import java.util.*;import org.json.*;class LabAudio{
              static class Chunk{int id;long startMs,endMs;File file;Chunk(int id,File f){this.id=id;startMs=750+id*10000;endMs=startMs+10000;file=f;}}
              static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}
              static Audio decode(File f,File work,LabJobs.Control ctl)throws Exception{File wav=new File(work,"test.wav");try(FileOutputStream out=new FileOutputStream(wav)){out.write(new byte[100]);}return new Audio(wav);}
              static File fullWav(Audio audio,File work,LabJobs.Control ctl)throws Exception{File f=new File(work,"whole.wav");try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(640044);}return f;}
-             static int frameCalls;
-             static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
-             static byte[] read(File f,int max)throws Exception{return java.nio.file.Files.readAllBytes(f.toPath());}
+             static int frameCalls;static boolean switchModel;
+             static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;if(switchModel)LabConfig.answerModel="second-model";return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
+             static byte[] read(File f,int max)throws IOException{return java.nio.file.Files.readAllBytes(f.toPath());}
             }""",
             "mi/tiktokmi/Test.java": HARNESS,
         }

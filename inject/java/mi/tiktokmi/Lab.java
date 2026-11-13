@@ -41,8 +41,11 @@ final class Lab {
         else if (!(a instanceof LabActivity)) { LabPlayback.seed(a); LabOverlay.attach(a); }
     }
     static void io(Runnable task) {
-        try { IO.execute(() -> { try { task.run(); } catch (Exception ignored) { } }); }
-        catch (java.util.concurrent.RejectedExecutionException ignored) { }
+        enqueue(task);
+    }
+    static boolean enqueue(Runnable task) {
+        try { IO.execute(() -> { try { task.run(); } catch (Exception ignored) { } }); return true; }
+        catch (java.util.concurrent.RejectedExecutionException ignored) { return false; }
     }
     interface Loaded { void accept(LabRecord record); }
     static void current(Activity a, Loaded ready) {
@@ -50,14 +53,15 @@ final class Lab {
         if (snapshot == null) { LabUi.notice(a, "当前没有可处理的视频"); return; }
         WeakReference<Activity> weak = new WeakReference<>(a);
         Context app=a.getApplicationContext();
-        io(() -> {
+        if (!enqueue(() -> {
             try {
+                if (!snapshot.scope.equals(LabPlayback.scope())) return;
                 LabRecord record = LabStore.remember(app, snapshot);
                 MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); });
             } catch (Exception error) {
-                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing())LabUi.notice(owner,"无法保存资料，请检查存储空间"); });
+                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&snapshot.scope.equals(LabPlayback.scope()))LabUi.notice(owner,"无法保存资料，请检查存储空间"); });
             }
-        });
+        })) LabUi.notice(a, "后台任务较多，请稍后重试");
     }
     static void open(Activity a, String page, LabRecord record) {
         Intent intent = new Intent(a, LabActivity.class).putExtra("page", page).putExtra("mi_lab_navigation",NAVIGATION_TOKEN);

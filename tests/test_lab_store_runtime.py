@@ -57,6 +57,11 @@ public class Test {
   LabRecord fresh=LabStore.get(c,"one","a");check(fresh.bilingualComplete()&&fresh.cues.get(0).translation.equals("你好")&&fresh.messages.get(0).text.equals("question")&&fresh.tags.size()==1,"nested reads are detached");
   LabRecord refreshed=snapshot("one","a");refreshed.title="new title";refreshed.sources.set(0,"https://example.test/refreshed");LabRecord merged=LabStore.remember(c,refreshed);
   check(merged.summary.equals("saved summary")&&merged.visualSummary.equals("visual")&&merged.favorite&&merged.tags.size()==1&&merged.cues.size()==1&&merged.createdAt==created&&merged.sources.get(0).endsWith("refreshed")&&merged.asrModel.equals("whisper-1"),"refresh preserves generated data and original transcription model");
+  for(String entry:new String[]{"feed","favorites","likes","profile"}){
+   LabRecord visit=snapshot("one","a");visit.title=entry;visit.shareUrl="https://example.test/video/a?entry="+entry;visit.sources.set(0,"https://example.test/"+entry);
+   LabRecord reused=LabStore.remember(c,visit);
+   check(reused.bilingualComplete()&&reused.summary.equals("saved summary")&&reused.visualSummary.equals("visual")&&reused.messages.size()==1&&LabStore.list(c,"one").size()==1,"entry metadata cannot duplicate or replace the video's generated results");
+  }
   LabStore.remember(c,snapshot("two","a"));check(!LabStore.get(c,"two","a").favorite&&LabStore.list(c,"one").size()==1,"accounts isolated");
   File damaged=LabStore.directory(c,"one","damaged");write(new File(damaged,"record.json"),"{invalid");check(LabStore.list(c,"one").size()==1&&LabStore.get(c,"one","damaged")==null,"malformed files skipped");
   File old=LabStore.directory(c,"one","a");write(new File(old,"record.json.tmp"),"partial");check(LabStore.get(c,"one","a").summary.equals("saved summary"),"interrupted write preserves prior record");
@@ -88,8 +93,9 @@ class LabStoreRuntimeTest(unittest.TestCase):
  static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
  public static void main(String[] args)throws Exception{
   android.content.Context c=new android.content.Context(new File(args[0]));
-  check(!LabConfig.enabled(c)&&!LabConfig.autoCaptions(c)&&LabConfig.model(c).equals("gpt-6-luna")&&LabConfig.key(c).isEmpty(),"first run is disabled with the default answer model and no key");
-  LabConfig.setEnabled(c,true);check(LabConfig.autoCaptions(c),"automatic captions default on only after enabling");
+  check(LabConfig.enabled(c)&&LabConfig.autoCaptions(c)&&LabConfig.model(c).equals("gpt-6-luna")&&LabConfig.key(c).isEmpty(),"first run enables the laboratory with the default answer model and no key");
+  LabConfig.setEnabled(c,false);check(!LabConfig.enabled(c)&&!LabConfig.autoCaptions(c),"an explicit disabled preference overrides the enabled default");
+  LabConfig.setEnabled(c,true);check(LabConfig.enabled(c)&&LabConfig.autoCaptions(c),"the laboratory can be enabled again");
   LabConfig.prefs(c).edit().putBoolean("auto_captions",false).apply();check(!LabConfig.autoCaptions(c),"automatic caption preference applies");
   LabConfig.setModel(c," chosen-model ");check(LabConfig.model(c).equals("chosen-model"),"model is configurable");
   LabConfig.setModel(c,"ft:gpt-6-luna:org:custom");check(LabConfig.model(c).equals("ft:gpt-6-luna:org:custom"),"existing custom model IDs remain selected");

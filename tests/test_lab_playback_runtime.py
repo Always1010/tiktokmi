@@ -113,6 +113,25 @@ public class Test {
   check(!LabPlayback.visible(activity),"a stale shown cell cannot override the actually visible native post");
   VideoActions.visible.put(activity,A);check(LabPlayback.visible(activity),"matching native current post remains visible");
  }
+ static void repeatedVideo(){
+  start();LabPlayback.selected(new Holder(cell),A);
+  check(LabPlayback.position()==3000,"repeated selection of the same cell retains its player");
+  Activity other=new Activity();View next=new View();next.root=other.getWindow().getDecorView();
+  owner.cell=new NativeCell(A,cell);Watch.current=other;
+  LabPlayback.selected(new Holder(next),A);
+  VideoActions.current=new Post("a");
+  LabRecord reopened=LabPlayback.snapshot();
+  check(reopened!=null&&reopened.id.equals("a")&&reopened.scope.equals("123"),"a separate native post instance on another screen retains the same storage identity");
+  check(LabPlayback.position()==0&&!LabPlayback.playing(),"same video in another cell drops the previous player observation");
+  check(!LabPlayback.toggle("a")&&manager.pauses==0,"new cell cannot control the old screen's same-ID player");
+  LabPlayback.event(owner,"a",true);
+  check(LabPlayback.position()==0&&!LabPlayback.toggle("a"),"late same-ID callback from another activity cannot restore the old player");
+  Manager nextManager=new Manager();Owner nextOwner=new Owner(A,nextManager);nextOwner.cell=new NativeCell(A,next);
+  LabPlayback.event(nextOwner,"a",true);
+  check(LabPlayback.toggle("a")&&nextManager.pauses==1&&manager.pauses==0,"new cell binds its own same-ID player callback");
+  LabPlayback.event(owner,"a",true);
+  check(LabPlayback.toggle("a")&&nextManager.resumes==1&&manager.pauses==0,"late old-screen playback event cannot replace an already bound foreground player");
+ }
  static void missedSelection(){
   start();Watch.current=activity;VideoActions.visible.put(activity,A);
   View next=new View();next.root=activity.getWindow().getDecorView();next.visible=false;
@@ -169,7 +188,7 @@ public class Test {
   captions.set("123:a",true);captions.select("456:a");
   check(!captions.wanted("456:a",false),"another account cannot inherit manually shown captions");
  }
- public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;default:throw new AssertionError();}}
+ public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;case "repeatedVideo":repeatedVideo();break;default:throw new AssertionError();}}
 }'''
 
 
@@ -192,7 +211,7 @@ class LabPlaybackRuntimeTest(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stderr)
-            for scenario in ("observations", "controls", "visibility", "snapshot", "captions", "missedSelection"):
+            for scenario in ("observations", "controls", "visibility", "snapshot", "captions", "missedSelection", "repeatedVideo"):
                 with self.subTest(scenario=scenario):
                     run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=15)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

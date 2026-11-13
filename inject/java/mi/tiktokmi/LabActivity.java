@@ -50,10 +50,11 @@ public final class LabActivity extends Activity {
     private static final int EXPORT_SRT = 6213;
     private String scope = "", page = "library", recordId = "", query = "", filter = "all", tag = "";
     private boolean visual, resumed, autoSummary, recordBuilt, waitingForSubtitles;
-    private int generation, savedPosition;
+    private boolean loading, reloadPending;
+    private int generation, savedPosition, keyRevision;
     private LinearLayout shell, body, cards, tagsRow, answerBody, messagesBody, subtitlesBody, videoBody;
     private TextView statusText, subtitleHint, currentCaption, storageText, recordTitle;
-    private TextView screenshotHint;
+    private TextView screenshotHint, summaryHint;
     private CheckBox screenshotToggle;
     private ProgressBar progress;
     private ImageButton cancelButton, retryButton;
@@ -137,8 +138,11 @@ public final class LabActivity extends Activity {
         if ("appearance".equals(page)) LabMenuSettings.savePending(body);
         resumed = false; LabJobs.removeListener(listener); Lab.MAIN.removeCallbacks(ticker);
         if (player != null) { try { savedPosition = player.getCurrentPosition(); player.pause(); player.suspend(); } catch (RuntimeException ignored) { } }
-        if (keyField != null) keyField.setText("");
         super.onPause();
+    }
+    @Override protected void onStop() {
+        if (keyField != null) keyField.setText("");
+        super.onStop();
     }
     @Override protected void onDestroy() { generation++; dismissRecordDialog(); releasePlayer(); LabJobs.removeListener(listener); super.onDestroy(); }
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -182,7 +186,7 @@ public final class LabActivity extends Activity {
     }
     private boolean active(int ticket, String owner) { return ticket == generation && owner.equals(scope) && owner.equals(LabPlayback.scope()) && !isFinishing() && !isDestroyed(); }
     private void build() {
-        generation++; dismissRecordDialog(); releasePlayer(); record = null; recordBuilt = false; renderedAnswer = ""; renderedMessages = "";
+        generation++; loading = false; reloadPending = false; dismissRecordDialog(); releasePlayer(); record = null; recordBuilt = false; renderedAnswer = ""; renderedMessages = "";
         question = null; keyField = null; statusText = null; progress = null; cancelButton = null; retryButton = null;
         screenshotHint = null; screenshotToggle = null;
         shell = LabUi.column(this); shell.setBackgroundColor(LabUi.paper(this));
@@ -240,20 +244,44 @@ public final class LabActivity extends Activity {
     private void buildLibraryFilters(LinearLayout row) {
         row.removeAllViews(); for (String value : new String[]{"all", "favorites", "offline"}) row.addView(chip(value.equals("all") ? "全部" : value.equals("favorites") ? "收藏" : "离线", value.equals(filter), () -> { filter = value; buildLibraryFilters(row); paintCards(); }));
     }
+    private boolean beginLoad() {
+        if (loading) { reloadPending = true; return false; }
+        loading = true; return true;
+    }
+    private void finishLoad(int ticket, String owner) {
+        if (!active(ticket, owner)) return;
+        loading = false; boolean again = reloadPending; reloadPending = false;
+        if (again && resumed) reload();
+    }
     private void loadLibrary() {
-        if (!"library".equals(page)) return;
-        final int ticket = ++generation; final String owner = scope; final Context app = getApplicationContext();
-        Lab.io(() -> {
+        if (!"library".equals(page) || !beginLoad()) return;
+        final int ticket = generation; final String owner = scope; final Context app = getApplicationContext();
+        if (!Lab.enqueue(() -> {
             try {
                 List<LabRecord> loaded = LabStore.list(app, owner); Set<String> videos = new LinkedHashSet<>();
                 for (LabRecord item : loaded) if (LabStore.offline(app, item)) videos.add(item.id);
-                Lab.MAIN.post(() -> { if (!active(ticket, owner) || !"library".equals(page)) return; records = loaded; offline = videos; paintTags(); paintCards(); });
-            } catch (Exception e) { Lab.MAIN.post(() -> { if (active(ticket, owner) && cards != null) { cards.removeAllViews(); cards.addView(label("暂时无法读取资料，请检查存储空间后重试。")); cards.addView(LabUi.button(this, "重试", this::loadLibrary)); } }); }
-        });
+                Lab.MAIN.post(() -> {
+                    if (!active(ticket, owner) || !"library".equals(page)) return;
+                    try { records = loaded; offline = videos; paintTags(); paintCards(); }
+                    finally { finishLoad(ticket, owner); }
+                });
+            } catch (Exception e) { Lab.MAIN.post(() -> {
+                if (!active(ticket, owner) || !"library".equals(page)) return;
+                try { libraryLoadError(); } finally { finishLoad(ticket, owner); }
+            }); }
+        })) {
+            loading = false; reloadPending = false; libraryLoadError();
+        }
+    }
+    private void libraryLoadError() {
+        if (cards == null) return;
+        cards.removeAllViews(); cards.addView(label("暂时无法读取资料，请稍后重试。"));
+        cards.addView(LabUi.button(this, "重试", this::loadLibrary));
     }
     private void paintTags() {
         if (tagsRow == null) return; tagsRow.removeAllViews(); Set<String> all = new LinkedHashSet<>(); for (LabRecord item : records) all.addAll(item.tags);
-        if (all.isEmpty()) { tag = ""; return; }
+        if (!all.contains(tag)) tag = "";
+        if (all.isEmpty()) return;
         tagsRow.addView(chip("所有标签", tag.isEmpty(), () -> { tag = ""; paintTags(); paintCards(); }));
         for (String value : all) tagsRow.addView(chip(value, value.equals(tag), () -> { tag = value; paintTags(); paintCards(); }));
     }
@@ -295,7 +323,12 @@ public final class LabActivity extends Activity {
     private void edit(LabRecord selected, LabStore.Editor editor, String success) {
         if(!owns(selected))return;
         final LabRecord snapshot = selected.copy(); final Context app = getApplicationContext();
-        Lab.io(() -> { try { LabStore.update(app, snapshot.scope, snapshot.id, editor); Lab.MAIN.post(() -> { if (scope.equals(snapshot.scope) && !isFinishing()) { LabUi.notice(this, success); reload(); } }); } catch (Exception e) { fail("无法保存修改，请检查存储空间"); } });
+        if (!Lab.enqueue(() -> { try {
+            if (!snapshot.scope.equals(LabPlayback.scope())) return;
+            LabStore.update(app, snapshot.scope, snapshot.id, editor);
+            Lab.MAIN.post(() -> { if (owns(snapshot)) { LabUi.notice(this, success); reload(); } });
+        } catch (Exception e) { Lab.MAIN.post(() -> { if (owns(snapshot)) LabUi.notice(this, "无法保存修改，请检查存储空间"); }); }
+        })) LabUi.notice(this, "后台任务较多，请稍后重试");
     }
     private void reload() { if ("library".equals(page)) loadLibrary(); else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false); }
 
@@ -313,9 +346,10 @@ public final class LabActivity extends Activity {
         LinearLayout content = scrollColumn(body, true); recordTitle = LabUi.text(this, "", 16, LabUi.INK); recordTitle.setMaxLines(3); content.addView(recordTitle);
         buildScreenshotOption(content); buildStatus(content); subtitleHint = label("先生成字幕，再解读"); content.addView(subtitleHint);
         LinearLayout tools = LabUi.row(this);
-        tools.addView(LabUi.icon(this, "article", "生成或重试解读", this::summarize));
+        tools.addView(LabUi.icon(this, "article", "生成或重新生成所选模式解读", this::requestSummary));
         tools.addView(LabUi.icon(this, "captions", "查看保存的字幕", () -> { if (record != null) navigate("detail", record.id, false); }));
         tools.addView(LabUi.icon(this, "more", "资料操作", () -> { if (record != null) more(record); })); content.addView(tools);
+        summaryHint = label(""); content.addView(summaryHint);
         answerBody = LabUi.column(this); content.addView(answerBody); content.addView(label("追问记录")); messagesBody = LabUi.column(this); content.addView(messagesBody);
         LinearLayout composer = LabUi.row(this); composer.setPadding(dp(16), dp(9), dp(12), dp(12)); composer.setBackgroundColor(LabUi.paper(this));
         question = LabUi.field(this, "围绕这段视频追问", true); question.setMaxLines(4); question.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4000)});
@@ -338,15 +372,35 @@ public final class LabActivity extends Activity {
         return visual ? "下次生成或追问会附带最多 8 张视频截图，增加画面分析用量。切换开关不会发起请求。"
                 : "只依据音频字幕解读，不抽取或发送视频截图。新视频默认关闭，生成和追问均使用此选项。";
     }
-    private void generate() { if (record == null) return; LabRecord selected = record.copy(); runAi(() -> LabJobs.generate(this, selected)); }
-    private void summarize() { if (record == null) return; LabRecord selected = record.copy(); boolean selectedVisual = visual; runAi(() -> LabJobs.summarize(this, selected, selectedVisual)); }
+    private void generate() {
+        if (!owns(record)) return;
+        if (record.bilingualComplete()) { LabUi.notice(this, "已读取保存的字幕"); return; }
+        LabRecord selected = record.copy(); runAi(() -> LabJobs.generate(this, selected));
+    }
+    private void summarize() {
+        if (!owns(record)) return;
+        if (!(visual ? record.visualSummary : record.summary).isEmpty()) { paintRecord(); return; }
+        LabRecord selected = record.copy(); boolean selectedVisual = visual; runAi(() -> LabJobs.summarize(this, selected, selectedVisual));
+    }
+    private void requestSummary() {
+        if (!owns(record)) return;
+        if (LabJobs.busy(record)) { LabUi.notice(this, "此视频正在处理"); return; }
+        if ((visual ? record.visualSummary : record.summary).isEmpty()) { summarize(); return; }
+        final LabRecord selected = record.copy(); final boolean selectedVisual = visual;
+        showRecordDialog(LabUi.dialog(this, "重新生成解读？")
+            .setMessage("将使用当前模型" + (selectedVisual ? "并附带视频截图" : "，仅依据字幕") + "生成新版，产生 API 用量。成功后替换此模式的旧解读，失败时保留旧结果。")
+            .setPositiveButton("重新生成", (d, w) -> {
+                if (!owns(selected) || !selected.id.equals(recordId)) return;
+                runAi(() -> LabJobs.summarize(this, selected, selectedVisual, true));
+            }).setNegativeButton("取消", null));
+    }
     private void runAi(Runnable action) {
         if (record == null) return; LabRecord selected = record.copy(); if (LabJobs.busy(selected)) { LabUi.notice(this, "此视频正在处理"); return; }
         Lab.confirmAi(this, selected, () -> { if (!selected.scope.equals(LabPlayback.scope())) return; action.run(); paintStatus(); });
     }
     private void buildStatus(LinearLayout parent) {
         LinearLayout row = LabUi.row(this); statusText = LabUi.text(this, "", 12, LabUi.MUTED); row.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1));
-        retryButton = LabUi.icon(this, "play", "继续或重试", () -> { if ("ai".equals(page)) summarize(); else generate(); }); row.addView(retryButton);
+        retryButton = LabUi.icon(this, "play", "继续或重试", () -> { if ("ai".equals(page)) requestSummary(); else generate(); }); row.addView(retryButton);
         cancelButton = LabUi.icon(this, "close", "取消当前任务", () -> { if (record != null) LabJobs.cancel(record); paintStatus(); }); row.addView(cancelButton); parent.addView(row);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); progress.setMax(100); progress.setProgressTintList(ColorStateList.valueOf(LabUi.PINK)); progress.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.lineColor(this))); parent.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
     }
@@ -357,31 +411,44 @@ public final class LabActivity extends Activity {
         cancelButton.setVisibility(working ? View.VISIBLE : View.GONE); retryButton.setVisibility(!working && (!record.error.isEmpty() || !record.bilingualComplete()) ? View.VISIBLE : View.GONE);
     }
     private void loadRecord(boolean initial) {
-        if (recordId.isEmpty() || !("detail".equals(page) || "ai".equals(page))) return;
-        final int ticket = ++generation; final String owner = scope, id = recordId; final Context app = getApplicationContext();
-        Lab.io(() -> { try {
+        if (recordId.isEmpty() || !("detail".equals(page) || "ai".equals(page)) || !beginLoad()) return;
+        final int ticket = generation; final String owner = scope, id = recordId; final Context app = getApplicationContext();
+        if (!Lab.enqueue(() -> { try {
             LabRecord loaded = LabStore.get(app, owner, id); boolean saved = loaded != null && LabStore.offline(app, loaded); File file = saved ? LabStore.video(app, loaded) : null;
-            Lab.MAIN.post(() -> { if (!active(ticket, owner) || !id.equals(recordId) || !resumed) return;
-                if (loaded == null) { if (subtitleHint != null) subtitleHint.setText("这条资料已删除，请返回资料库。"); return; }
-                record = loaded; if ("detail".equals(page) && (!recordBuilt || (playerFile == null) != (file == null))) renderVideo(file);
-                recordBuilt = true; paintRecord();
-                if ("ai".equals(page) && autoSummary && resumed) {
-                    if(LabJobs.busy(record)){
-                        String kind=LabJobs.kind(record);
-                        if("subtitles".equals(kind)||"download".equals(kind))waitingForSubtitles=true;
-                        else autoSummary=false;
-                    }else{
-                        autoSummary=false;
-                        if((!waitingForSubtitles||record.error.isEmpty())&&(visual?record.visualSummary:record.summary).isEmpty())summarize();
-                        waitingForSubtitles=false;
+            Lab.MAIN.post(() -> { if (!active(ticket, owner) || !id.equals(recordId)) return;
+                try {
+                    if (!resumed) return;
+                    if (loaded == null) {
+                        LabUi.notice(this, "这条资料已删除或不可读取，已返回资料库");
+                        backPages.clear(); backIds.clear(); page = "library"; recordId = ""; autoSummary = false; waitingForSubtitles = false; build(); return;
                     }
-                }
+                    record = loaded; if ("detail".equals(page) && (!recordBuilt || (playerFile == null) != (file == null))) renderVideo(file);
+                    recordBuilt = true; paintRecord();
+                    if ("ai".equals(page) && autoSummary && resumed) {
+                        if(LabJobs.busy(record)){
+                            String kind=LabJobs.kind(record);
+                            if("subtitles".equals(kind)||"download".equals(kind))waitingForSubtitles=true;
+                            else autoSummary=false;
+                        }else{
+                            autoSummary=false;
+                            if((!waitingForSubtitles||record.error.isEmpty())&&record.summary.isEmpty()&&record.visualSummary.isEmpty())summarize();
+                            waitingForSubtitles=false;
+                        }
+                    }
+                } finally { finishLoad(ticket, owner); }
             });
-        } catch (Exception e) { fail("无法读取这条资料，请返回资料库后重试"); } });
+        } catch (Exception e) { Lab.MAIN.post(() -> {
+            if (!active(ticket, owner)) return;
+            try { LabUi.notice(this, "无法读取这条资料，请返回资料库后重试"); }
+            finally { finishLoad(ticket, owner); }
+        }); } })) {
+            loading = false; reloadPending = false;
+            LabUi.notice(this, "后台任务较多，请稍后重新打开这条资料");
+        }
     }
     private void paintRecord() {
         if (record == null) return; paintStatus();
-        subtitleHint.setText(record.bilingualComplete() ? record.cues.size() + " 段双语字幕" : record.cues.isEmpty() ? "先生成字幕，再解读" : "已保存 " + record.cues.size() + " 段字幕，继续时会复用已完成内容");
+        subtitleHint.setText(record.bilingualComplete() ? "已读取保存的字幕 · " + record.cues.size() + " 段双语字幕" : record.cues.isEmpty() ? "先生成字幕，再解读" : "已保存 " + record.cues.size() + " 段字幕，继续时会复用已完成内容");
         if ("detail".equals(page)) {
             subtitlesBody.removeAllViews(); subtitlesBody.addView(LabUi.text(this, title(record), 18, LabUi.INK));
             if (!record.author.isEmpty()) subtitlesBody.addView(label("@" + record.author));
@@ -394,10 +461,17 @@ public final class LabActivity extends Activity {
             String combined = record.summary + (record.visualSummary.isEmpty() ? "" : "\n\n画面解读\n" + record.visualSummary); renderAnswer(combined.isEmpty() ? "尚无已保存的解读。" : combined);
         } else if ("ai".equals(page)) {
             if (recordTitle != null) recordTitle.setText(title(record));
-            String answer = visual ? record.visualSummary : record.summary; renderAnswer(answer.isEmpty() ? LabJobs.busy(record) ? "正在处理。完成的字幕和解读会自动保存在这条资料中。" : "点击解读图标生成内容。" : answer);
+            paintSummary();
             StringBuilder signature = new StringBuilder(); for (LabRecord.Message message : record.messages) signature.append(message.at).append(message.role).append(message.text);
             if (!signature.toString().equals(renderedMessages)) { renderedMessages = signature.toString(); messagesBody.removeAllViews(); for (LabRecord.Message message : record.messages) { TextView role = label("user".equals(message.role) ? "你" : "AI"); messagesBody.addView(role); messagesBody.addView(linked(message.text)); } }
         }
+    }
+    private void paintSummary() {
+        boolean savedVisual = visual ? !record.visualSummary.isEmpty() : record.summary.isEmpty() && !record.visualSummary.isEmpty();
+        String answer = savedVisual ? record.visualSummary : record.summary;
+        summaryHint.setText(answer.isEmpty() ? "" : "已读取保存的" + (savedVisual ? "画面解读" : "字幕解读")
+            + (savedVisual != visual ? " · 所选模式尚无结果，点击解读图标生成" : " · 点击解读图标可重新生成"));
+        renderAnswer(answer.isEmpty() ? LabJobs.busy(record) ? "正在处理。完成的字幕和解读会自动保存在这条资料中。" : "点击解读图标生成内容。" : answer);
     }
     private void renderAnswer(String value) { if (value.equals(renderedAnswer)) return; renderedAnswer = value; answerBody.removeAllViews(); answerBody.addView(linked(value)); }
     private TextView linked(String value) {
@@ -429,7 +503,7 @@ public final class LabActivity extends Activity {
         if (record == null || !record.scope.equals(LabPlayback.scope())) return;
         if (player != null) { player.seekTo((int)Math.max(0, Math.min(Integer.MAX_VALUE, position))); player.start(); return; }
         if (LabPlayback.seek(record.id, position)) { Lab.openTikTok(this); return; }
-        if (!"detail".equals(page)) { savedPosition = (int)Math.min(Integer.MAX_VALUE, Math.max(0, position)); page = "detail"; autoSummary = false; build(); }
+        if (!"detail".equals(page)) { navigate("detail", record.id, false); savedPosition = (int)Math.min(Integer.MAX_VALUE, Math.max(0, position)); }
         else LabUi.notice(this, "请先保存离线视频，或在 TikTok 中打开同一视频");
     }
 
@@ -480,15 +554,16 @@ public final class LabActivity extends Activity {
             .setPositiveButton(everything ? "删除" : "移除", (d, w) -> {
                 if(!owns(selected))return;
                 if (LabJobs.busy(selected)) { LabUi.notice(this, "任务正在运行，暂时无法删除"); return; }
-                Context app = getApplicationContext(); Lab.io(() -> {
+                Context app = getApplicationContext(); if (!Lab.enqueue(() -> {
                     try {
                         synchronized (LabJobs.class) {
+                            if (!selected.scope.equals(LabPlayback.scope())) return;
                             if (LabJobs.busy(selected)) { fail("任务正在运行，暂时无法删除"); return; }
                             if (everything) LabStore.delete(app, selected.scope, selected.id); else LabStore.removeVideo(app, selected);
                         }
-                        Lab.MAIN.post(() -> { if (!scope.equals(selected.scope) || isFinishing()) return; if (everything && recordId.equals(selected.id)) navigate("library", "", false); else reload(); });
+                        Lab.MAIN.post(() -> { if (!owns(selected)) return; if (everything && recordId.equals(selected.id)) navigate("library", "", false); else reload(); });
                     } catch (Exception e) { fail("删除失败，请检查存储空间后重试"); }
-                });
+                })) LabUi.notice(this, "后台任务较多，请稍后重试");
             }).setNegativeButton("取消", null));
     }
     private void export(LabRecord selected) {
@@ -535,8 +610,26 @@ public final class LabActivity extends Activity {
         keyField = LabUi.field(this, "填写新 API Key；留空保留现有密钥", false); keyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         keyField.setSaveEnabled(false); keyField.setSaveFromParentEnabled(false); keyField.setFreezesText(false); keyField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});
         if (Build.VERSION.SDK_INT >= 26) { keyField.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); keyField.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING); }
-        content.addView(keyField); content.addView(label("用于字幕翻译、视频解读和追问"));
-        LabModelPicker model = new LabModelPicker(this, LabConfig.model(this)); content.addView(model.view());
+        content.addView(keyField);
+        final EditText input = keyField;
+        LabModelPicker model = new LabModelPicker(this, LabConfig.model(this));
+        LinearLayout actions = LabUi.row(this); content.addView(actions);
+        android.widget.Button save = new android.widget.Button(this);
+        save.setText("保存密钥与配置"); save.setTextColor(LabUi.ink(this));
+        save.setContentDescription("加密保存 API Key 与模型配置");
+        if (Build.VERSION.SDK_INT >= 26) save.setTooltipText("加密保存 API Key 与模型配置");
+        ImageButton remove = LabUi.icon(this, "close", "删除保存的 API Key", () -> { });
+        actions.addView(save, new LinearLayout.LayoutParams(0, -2, 1)); actions.addView(remove);
+        save.setOnClickListener(v -> saveApiSettings(input, model, keyStatus, save, remove, false));
+        final int settingsTicket = generation; final String settingsOwner = scope;
+        remove.setOnClickListener(v -> LabUi.dialog(this, "删除 API Key？")
+            .setMessage("字幕和资料会保留；之后使用 AI 需要重新填写密钥。")
+            .setPositiveButton("删除", (d, w) -> {
+                if (active(settingsTicket, settingsOwner) && "settings".equals(page))
+                    saveApiSettings(input, model, keyStatus, save, remove, true);
+            }).setNegativeButton("取消", null).show());
+        content.addView(LabUi.text(this, "密钥加密保存在本机，不参与系统备份。留空保存会保留已有密钥。", 12, LabUi.MUTED));
+        content.addView(label("用于字幕翻译、视频解读和追问")); content.addView(model.view());
         content.addView(label("字幕转写"));
         LinearLayout engineRow=LabUi.row(this);
         TextView engineName=LabUi.text(this,transcriberName(),14,LabUi.INK);
@@ -546,24 +639,51 @@ public final class LabActivity extends Activity {
                 .setMessage("Whisper 使用语音服务返回的字幕时间戳，是默认选项。\n\nGPT Transcribe 为实验性备选，按约 10 秒片段显示，时间精度较低。\n\n切换只影响新制作的字幕；已有字幕继续复用，未完成任务沿用原模型。\n\nOpenAI 已公告 Whisper 于 2027 年 2 月 26 日停用。")
                 .setPositiveButton("知道了",null).show()));
         engineRow.setOnClickListener(v->chooseTranscriber(engineName));content.addView(engineRow);
-        LinearLayout actions = LabUi.row(this); content.addView(actions);
-        ImageButton save = LabUi.icon(this, "check", "保存 OpenAI 配置", () -> {
-            String chosen = model.selectedModel(); if (!LabModels.validModelId(chosen)) { LabUi.notice(this, "请选择预设模型，或填写有效的自定义模型 ID"); return; }
-            String secret = keyField.getText().toString().trim(); keyField.setText(""); final Context app = getApplicationContext(); final String owner = scope;
-            keyStatus.setText("正在安全保存…"); Lab.io(() -> { try { if (!secret.isEmpty()) LabConfig.saveKey(app, secret); LabConfig.setModel(app, chosen); Lab.MAIN.post(() -> { if (!isFinishing() && scope.equals(owner) && "settings".equals(page)) { keyStatus.setText("配置已保存"); LabUi.notice(this, "已保存 OpenAI 配置"); } }); } catch (Exception e) { Lab.MAIN.post(() -> { if (!isFinishing()) keyStatus.setText("无法安全保存密钥，请检查设备安全存储后重试"); }); } });
-        }); actions.addView(save);
-        actions.addView(LabUi.icon(this, "close", "删除保存的 API Key", () -> LabUi.dialog(this, "删除 API Key？").setMessage("字幕和资料会保留；之后使用 AI 需要重新填写密钥。")
-            .setPositiveButton("删除", (d, w) -> { if (keyField != null) keyField.setText(""); final Context app = getApplicationContext(); Lab.io(() -> { try { LabConfig.saveKey(app, ""); Lab.MAIN.post(() -> { if (!isFinishing()) keyStatus.setText("尚未保存 API Key"); }); } catch (Exception e) { fail("无法删除密钥，请稍后重试"); } }); }).setNegativeButton("取消", null).show()));
         content.addView(LabUi.text(this, "生成时会将所需音频、字幕与所选画面发送到 OpenAI 官方 API，并按你的账户计费。解读和追问会先生成或复用同一份双语字幕。显示已有字幕不产生请求。", 12, LabUi.MUTED));
         content.addView(label("资料与离线视频")); storageText = LabUi.text(this, "正在计算当前账号占用…", 12, LabUi.MUTED); content.addView(storageText);
         content.addView(label("可在每条资料的操作菜单中导出字幕、移除视频或删除资料。"));
         content.addView(LabUi.item(this,"storage","清理临时缓存",null,false,this::clearTemporary));
-        final int ticket = generation; final String owner = scope; final Context app = getApplicationContext();
+        final int ticket = generation, revision = keyRevision; final String owner = scope; final Context app = getApplicationContext();
         Lab.io(() -> {
             String state; try { state = LabConfig.key(app).isEmpty() ? "尚未保存 API Key" : "已安全保存 API Key"; } catch (Exception e) { state = "已保存密钥不可用，请重新保存或删除"; }
             String keyState = state; long bytes = 0; try { bytes = LabStore.bytes(app, owner); } catch (Exception ignored) { }
-            final long used = bytes; Lab.MAIN.post(() -> { if (active(ticket, owner) && "settings".equals(page)) { keyStatus.setText(keyState); storageText.setText(String.format(Locale.ROOT, "当前账号约 %.1f MB", used / 1048576.0)); } });
+            final long used = bytes; Lab.MAIN.post(() -> { if (active(ticket, owner) && "settings".equals(page)) { if (revision == keyRevision) keyStatus.setText(keyState); storageText.setText(String.format(Locale.ROOT, "当前账号约 %.1f MB", used / 1048576.0)); } });
         });
+    }
+    private void saveApiSettings(EditText input, LabModelPicker model, TextView keyStatus, View save, View remove, boolean deleting) {
+        if (!save.isEnabled()) return;
+        String chosen = model.selectedModel();
+        if (!deleting && !LabModels.validModelId(chosen)) {
+            LabUi.notice(this, "请选择预设模型，或填写有效的自定义模型 ID"); return;
+        }
+        final String secret = deleting ? "" : input.getText().toString().trim();
+        final Context app = getApplicationContext(); final String owner = scope; final int ticket = generation;
+        keyRevision++; save.setEnabled(false); remove.setEnabled(false); input.setEnabled(false);
+        keyStatus.setText(deleting ? "正在删除密钥…" : "正在加密保存…");
+        boolean queued = Lab.enqueue(() -> {
+            String result; boolean succeeded = false;
+            try {
+                if (!owner.equals(LabPlayback.scope())) throw new IllegalStateException();
+                if (deleting || !secret.isEmpty()) LabConfig.saveKey(app, secret);
+                boolean configured = !deleting && !LabConfig.key(app).isEmpty();
+                if (!deleting && !LabConfig.prefs(app).edit().putString("model", chosen).commit())
+                    throw new LabConfig.KeyStorageException(configured ? "密钥已加密保存，但模型配置保存失败，请重试" : "模型配置保存失败，请检查存储空间后重试");
+                result = deleting ? "已删除 API Key" : configured ? "API Key 已加密保存，配置已保存" : "模型配置已保存；尚未填写 API Key，暂时无法使用 AI";
+                succeeded = true;
+            } catch (LabConfig.KeyStorageException e) { result = e.getMessage(); }
+            catch (Exception e) { result = "未能完成操作，请重试"; }
+            final String message = result; final boolean saved = succeeded;
+            Lab.MAIN.post(() -> {
+                if (!active(ticket, owner) || !"settings".equals(page)) return;
+                save.setEnabled(true); remove.setEnabled(true); input.setEnabled(true);
+                if (saved) input.setText("");
+                keyStatus.setText(message); LabUi.notice(this, message);
+            });
+        });
+        if (!queued) {
+            save.setEnabled(true); remove.setEnabled(true); input.setEnabled(true);
+            keyStatus.setText("后台任务较多，请稍后重试；本次操作未执行");
+        }
     }
     private interface Checked { void accept(boolean checked); }
     private void clearTemporary(){

@@ -69,7 +69,9 @@ public final class SettingsRow implements Application.ActivityLifecycleCallbacks
             if (decor != null) decor.post(() -> { try { Themes.relook(); } catch (Throwable ignored) {} });
         }
         Screen.at(activity);
-        if(activity.getClass().getName().startsWith("mi.tiktokmi.")){
+        // Laboratory text and surfaces share their own palette. Replacing only
+        // its background with the previous TikTok screen's skin breaks contrast.
+        if(!(activity instanceof LabActivity)&&activity.getClass().getName().startsWith("mi.tiktokmi.")){
             View owned=activity.findViewById(android.R.id.content);
             if(owned instanceof ViewGroup && ((ViewGroup)owned).getChildCount()>0)
                 Design.page(activity,((ViewGroup)owned).getChildAt(0),Skin.remembered(activity).page);

@@ -19,7 +19,7 @@ DOUBLES = {
     "mi/tiktokmi/LabOverlay.java": "package mi.tiktokmi;class LabOverlay{static void attach(android.app.Activity a){}static void detach(android.app.Activity a){}static void accountChanged(){}}",
     "mi/tiktokmi/LabPlayback.java": "package mi.tiktokmi;class LabPlayback{static String owner=\"one\";static LabRecord next;static String scope(){return owner;}static LabRecord snapshot(){return next;}static void clear(){}static void seed(android.app.Activity a){}}",
     "mi/tiktokmi/LabRecord.java": "package mi.tiktokmi;class LabRecord{String scope,id;LabRecord(String owner){scope=owner;id=\"video\";}}",
-    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static LabRecord remember(android.content.Context c,LabRecord r){return r;}}",
+    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int writes;static LabRecord remember(android.content.Context c,LabRecord r){writes++;return r;}}",
     "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static boolean anyBusy(){return false;}}",
     "mi/tiktokmi/LabConfig.java": """package mi.tiktokmi;class LabConfig{
         static boolean configured=true,consent;static boolean enabled(android.content.Context c){return false;}
@@ -27,8 +27,8 @@ DOUBLES = {
         static Prefs prefs(android.content.Context c){return new Prefs();}static class Prefs{boolean getBoolean(String key,boolean fallback){return consent;}Prefs edit(){return this;}Prefs putBoolean(String key,boolean value){consent=value;return this;}void apply(){}}
     }""",
     "mi/tiktokmi/LabUi.java": """package mi.tiktokmi;class LabUi{
-        interface Click{void run(Object dialog,int which);}static Click positive;static int dialogs;
-        static void notice(android.app.Activity a,String text){}static Builder dialog(android.app.Activity a,String text){dialogs++;return new Builder();}
+        interface Click{void run(Object dialog,int which);}static Click positive;static int dialogs,notices;
+        static void notice(android.app.Activity a,String text){notices++;}static Builder dialog(android.app.Activity a,String text){dialogs++;return new Builder();}
         static class Builder{Builder setMessage(String text){return this;}Builder setPositiveButton(String text,Click action){positive=action;return this;}Builder setNegativeButton(String text,Click action){return this;}void show(){}}
     }""",
 }
@@ -46,7 +46,7 @@ public class Test {
   Lab.io(()->{blocked.countDown();try{release.await(3,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
   check(blocked.await(3,TimeUnit.SECONDS),"library worker blocked before queued snapshot");
   Lab.current(activity,r->actions++);LabPlayback.owner="two";release.countDown();flush();
-  check(actions==1,"account switch discards delayed old-account action");
+  check(actions==1&&LabStore.writes==1,"account switch discards delayed old-account action before writing its snapshot");
   LabPlayback.owner="one";Lab.current(activity,r->actions++);activity.destroyed=true;flush();
   check(actions==1,"destroyed activity cannot receive delayed action");activity.destroyed=false;
   Lab.current(activity,r->actions++);Watch.current=new Activity();flush();
@@ -64,6 +64,11 @@ public class Test {
   Lab.openTikTok(activity);check(activity.starts==1&&!activity.finishing,"host activity is retained");
   Lab.open(activity,"appearance",null);check(Lab.internalNavigation(activity.lastIntent),"appearance settings use authenticated internal navigation");
   check(!Lab.internalNavigation(new android.content.Intent()),"external intents cannot impersonate laboratory navigation");
+  LabPlayback.owner="one";CountDownLatch busy=new CountDownLatch(1),unblock=new CountDownLatch(1),drained=new CountDownLatch(64);
+  Lab.io(()->{busy.countDown();try{unblock.await(3,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+  check(busy.await(3,TimeUnit.SECONDS),"worker blocked for queue capacity check");for(int i=0;i<64;i++)check(Lab.enqueue(drained::countDown),"bounded queue has room");
+  int notices=LabUi.notices;Lab.current(activity,r->actions++);check(LabUi.notices==notices+1,"rejected user action reports a retryable busy state");
+  unblock.countDown();check(drained.await(3,TimeUnit.SECONDS),"queued work drains");flush();check(actions==3,"rejected action is not executed later");
  }
 }'''
 

@@ -164,7 +164,9 @@ class LabConfig{
     "mi/tiktokmi/Lab.java": """package mi.tiktokmi;
 class Lab{
  static boolean enabled(){return true;}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}
- static void io(Runnable r){r.run();}static void current(android.app.Activity a,java.util.function.Consumer<LabRecord> action){}
+ static boolean accepting=true,delayed;static final java.util.Queue<Runnable> tasks=new java.util.ArrayDeque<>();
+ static void io(Runnable r){enqueue(r);}static boolean enqueue(Runnable r){if(!accepting)return false;if(delayed)tasks.add(r);else r.run();return true;}
+ static void current(android.app.Activity a,java.util.function.Consumer<LabRecord> action){action.accept(new LabRecord());}
  static void open(android.app.Activity a,String screen,LabRecord record){}static void confirmAi(android.app.Activity a,LabRecord r,Runnable action){}
 }
 """,
@@ -173,18 +175,18 @@ class Lab{
 class LabUi{static final int DARK=0;static int dp(android.content.Context c,float n){return Math.round(n);}
  static android.widget.ImageButton icon(android.content.Context c,String glyph,String label,Runnable action){android.widget.ImageButton b=new android.widget.ImageButton(c);b.setOnClickListener(v->action.run());return b;}
  static android.graphics.drawable.GradientDrawable background(android.content.Context c,int color,float radius){return new android.graphics.drawable.GradientDrawable();}
- static void notice(android.app.Activity a,String message){}}
+ static int notices;static void notice(android.app.Activity a,String message){notices++;}}
 """,
     "mi/tiktokmi/LabPlayback.java": """package mi.tiktokmi;
 class LabPlayback{static boolean showing;static boolean visible(android.app.Activity a){return showing;}
- static String id(){return "video";}static String scope(){return "account";}static LabRecord snapshot(){return null;}
+ static String owner="account";static String id(){return "video";}static String scope(){return owner;}static LabRecord snapshot(){return null;}
  static long position(){return 0;}static long duration(){return 0;}static boolean playing(){return false;}}
 """,
     "mi/tiktokmi/LabCaptionState.java": "package mi.tiktokmi;class LabCaptionState{void set(String key,boolean value){}void select(String key){}void clear(){}boolean wanted(String key,boolean fallback){return false;}}",
     "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){}void hide(){}void restore(){}boolean isVisible(){return false;}void render(LabRecord r,long p,long d,boolean playing){}}",
     "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="account",id="video";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return false;}boolean bilingualComplete(){return false;}}',
     "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean busy(LabRecord r){return false;}static void download(android.app.Activity a,LabRecord r){}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){}}",
-    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static LabRecord get(android.content.Context c,String scope,String id){return null;}static LabRecord remember(android.content.Context c,LabRecord r){return r;}static LabRecord update(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){return new LabRecord();}}",
+    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int reads,updates;static LabRecord get(android.content.Context c,String scope,String id){reads++;return new LabRecord();}static LabRecord remember(android.content.Context c,LabRecord r){return r;}static LabRecord update(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){updates++;LabRecord record=new LabRecord();action.accept(record);return record;}}",
     "mi/tiktokmi/LabMenuAppearance.java": "package mi.tiktokmi;class LabMenuAppearance{int cornerRadiusDp=24,blurStrength;float scale(){return 1;}int blurRadiusDp(){return 0;}int effectiveDimPercent(boolean blur){return 0;}static LabMenuAppearance read(android.content.Context c){return new LabMenuAppearance();}}",
     "mi/tiktokmi/LabMenuView.java": "package mi.tiktokmi;class LabMenuView{static android.view.View create(android.content.Context c,LabMenuAppearance a,String[] icons,String[] labels,Runnable[] actions){return new android.view.View(c);}static int preferredWidth(android.content.Context c,LabMenuAppearance a){return 252;}}",
 }
@@ -219,7 +221,24 @@ public class Test{
  static void seed(float x,float y,boolean normalized){LabConfig.values.putFloat("bubble_x",x).putFloat("bubble_y",y).putBoolean("bubble_position_v2",normalized);}
  public static void main(String[] args)throws Exception{
   String scenario=args[0];
-  if(scenario.equals("hidden")){
+  if(scenario.equals("accountActions")){
+   create(false,false,false);Object overlay=field(LabOverlay.class,"current");
+   java.lang.reflect.Method favorite=LabOverlay.class.getDeclaredMethod("favorite");favorite.setAccessible(true);
+   Lab.delayed=true;favorite.invoke(overlay);check(Lab.tasks.size()==1,"favorite write waits in the I/O queue");
+   LabPlayback.owner="other";Lab.tasks.remove().run();
+   check(LabStore.updates==0&&LabUi.notices==0,"account switch invalidates a queued favorite write and its feedback");
+   LabPlayback.owner="account";Lab.delayed=false;favorite.invoke(overlay);
+   check(LabStore.updates==1&&LabUi.notices==1,"current account can update favorites");
+   Lab.accepting=false;favorite.invoke(overlay);
+   check(LabStore.updates==1&&LabUi.notices==2,"rejected favorite reports a retry without writing");
+  }else if(scenario.equals("queue")){
+   Lab.accepting=false;create(false,false,false);Object overlay=field(LabOverlay.class,"current");
+   check(!(Boolean)field(overlay,"loading"),"rejected reads release the in-flight flag");
+   check(field(overlay,"record")==null&&LabStore.reads==0,"full queue does not run a read");
+   Lab.accepting=true;LabOverlay.playbackChanged();
+   check(field(overlay,"record")!=null&&LabStore.reads==1,"next playback observation retries the rejected read");
+   LabOverlay.playbackChanged();check(LabStore.reads==1,"successful read clears the pending retry");
+  }else if(scenario.equals("hidden")){
    // Placement while GONE must not use a zero-sized child and remain offscreen
    // after the host has already completed its only size-changing layout.
    for(boolean favorites:new boolean[]{false,true}){seed(1,1,false);create(favorites,true,false);check(ball.width==0,"GONE child starts unmeasured");show();inside("first visible layout keeps the complete bubble onscreen");LabOverlay.detach(null);}
@@ -277,7 +296,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy"):
+            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

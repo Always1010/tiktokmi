@@ -21,11 +21,15 @@ final class LabConfig {
     private static final String KEY_ALIAS = "mi_tiktokmi_lab_openai_v1";
     private static final int MAX_SECRET_BYTES = 16384;
 
+    static final class KeyStorageException extends IllegalStateException {
+        KeyStorageException(String message) { super(message); }
+    }
+
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("mi_lab", Context.MODE_PRIVATE);
     }
 
-    static boolean enabled(Context context) { return prefs(context).getBoolean("enabled", false); }
+    static boolean enabled(Context context) { return prefs(context).getBoolean("enabled", true); }
 
     static void setEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean("enabled", enabled).apply();
@@ -65,39 +69,44 @@ final class LabConfig {
             try {
                 File file = secretFile(context);
                 if (!file.exists()) return "";
-                if (!file.isFile() || file.length() < 30 || file.length() > MAX_SECRET_BYTES + 64)
-                    throw new IllegalStateException();
-                byte[] blob = new byte[(int) file.length()];
-                try (FileInputStream input = new FileInputStream(file)) {
-                    int offset = 0;
-                    while (offset < blob.length) {
-                        int count = input.read(blob, offset, blob.length - offset);
-                        if (count < 0) throw new IllegalStateException();
-                        offset += count;
-                    }
-                    if (input.read() != -1) throw new IllegalStateException();
-                }
-                ByteBuffer envelope = ByteBuffer.wrap(blob);
-                if (envelope.get() != 1) throw new IllegalStateException();
-                int ivSize = envelope.get() & 255;
-                if (ivSize != 12 || envelope.remaining() < ivSize + 16) throw new IllegalStateException();
-                byte[] iv = new byte[ivSize]; envelope.get(iv);
-                byte[] ciphertext = new byte[envelope.remaining()]; envelope.get(ciphertext);
-                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.DECRYPT_MODE, encryptionKey(false), new GCMParameterSpec(128, iv));
-                plaintext = cipher.doFinal(ciphertext);
+                plaintext = readSecret(file);
                 return new String(plaintext, StandardCharsets.UTF_8);
             } catch (Exception e) {
-                throw new IllegalStateException("The saved API key is unavailable; save it again in laboratory settings");
+                throw new KeyStorageException("已保存密钥不可用，请重新填写并保存，或删除旧密钥");
             } finally {
                 if (plaintext != null) Arrays.fill(plaintext, (byte) 0);
             }
         }
     }
 
+    private static byte[] readSecret(File file) throws Exception {
+        if (!file.isFile() || file.length() < 30 || file.length() > MAX_SECRET_BYTES + 64)
+            throw new IllegalStateException();
+        byte[] blob = new byte[(int) file.length()];
+        try (FileInputStream input = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < blob.length) {
+                int count = input.read(blob, offset, blob.length - offset);
+                if (count < 0) throw new IllegalStateException();
+                offset += count;
+            }
+            if (input.read() != -1) throw new IllegalStateException();
+        }
+        ByteBuffer envelope = ByteBuffer.wrap(blob);
+        if (envelope.get() != 1) throw new IllegalStateException();
+        int ivSize = envelope.get() & 255;
+        if (ivSize != 12 || envelope.remaining() < ivSize + 16) throw new IllegalStateException();
+        byte[] iv = new byte[ivSize]; envelope.get(iv);
+        byte[] ciphertext = new byte[envelope.remaining()]; envelope.get(ciphertext);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, encryptionKey(false), new GCMParameterSpec(128, iv));
+        return cipher.doFinal(ciphertext);
+    }
+
     static void saveKey(Context context, String value) throws Exception {
         synchronized (KEY_LOCK) {
             byte[] plaintext = null;
+            String failure = "无法写入密钥文件，请检查应用存储空间后重试";
             try {
                 File destination = secretFile(context);
                 String clean = value == null ? "" : value.trim();
@@ -108,13 +117,17 @@ final class LabConfig {
                     return;
                 }
                 plaintext = clean.getBytes(StandardCharsets.UTF_8);
-                if (plaintext.length > MAX_SECRET_BYTES) throw new IllegalArgumentException();
+                if (plaintext.length > MAX_SECRET_BYTES)
+                    throw new KeyStorageException("密钥过长，请重新复制完整 API Key");
+                failure = "系统密钥服务暂不可用，请解锁设备后重试；密钥未保存";
+                SecretKey key = encryptionKey(true);
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.ENCRYPT_MODE, encryptionKey(true));
+                cipher.init(Cipher.ENCRYPT_MODE, key);
                 byte[] iv = cipher.getIV(), ciphertext = cipher.doFinal(plaintext);
                 if (iv == null || iv.length != 12) throw new IllegalStateException();
                 byte[] blob = ByteBuffer.allocate(2 + iv.length + ciphertext.length)
                     .put((byte) 1).put((byte) iv.length).put(iv).put(ciphertext).array();
+                failure = "无法写入密钥文件，请检查应用存储空间后重试";
                 File parent = destination.getParentFile();
                 if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())
                     throw new IllegalStateException();
@@ -123,12 +136,20 @@ final class LabConfig {
                     try (FileOutputStream output = new FileOutputStream(temporary)) {
                         output.write(blob); output.getFD().sync();
                     }
+                    failure = "密钥加密校验失败，原有密钥已保留，请重试";
+                    byte[] restored = readSecret(temporary);
+                    try {
+                        if (!java.security.MessageDigest.isEqual(plaintext, restored)) throw new IllegalStateException();
+                    } finally { Arrays.fill(restored, (byte) 0); }
+                    failure = "无法替换密钥文件，原有密钥已保留，请检查应用存储空间后重试";
                     if (!temporary.renameTo(destination)) throw new IllegalStateException();
                 } finally {
                     if (temporary.exists()) temporary.delete();
                 }
+            } catch (KeyStorageException e) {
+                throw e;
             } catch (Exception e) {
-                throw new IllegalStateException("Could not securely save the API key; Android secure storage is required");
+                throw new KeyStorageException(failure);
             } finally {
                 if (plaintext != null) Arrays.fill(plaintext, (byte) 0);
             }

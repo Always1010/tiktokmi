@@ -40,10 +40,18 @@ public class Test {
   File cache=new File(dir,"audio-index.json");try(FileOutputStream out=new FileOutputStream(cache)){out.write(index.toString().getBytes("UTF-8"));}
   try{LabAudio.decode(video,dir,new LabJobs.Control());throw new AssertionError("legacy unchecked PCM cache reused");}catch(UnsupportedOperationException expected){}
   index.put("version",2);try(FileOutputStream out=new FileOutputStream(cache)){out.write(index.toString().getBytes("UTF-8"));}
+  try{LabAudio.decode(video,dir,new LabJobs.Control());throw new AssertionError("old fractional resampling cache reused");}catch(UnsupportedOperationException expected){}
+  index.put("version",3);try(FileOutputStream out=new FileOutputStream(cache)){out.write(index.toString().getBytes("UTF-8"));}
   check(LabAudio.decode(video,dir,new LabJobs.Control()).hash.equals(audio.hash),"checked PCM cache reused");
   writer=writer(root,"rounding");samples(writer,16000,16000,1,750000);samples(writer,16000,16000,1,1830000);samples(writer,16000,16000,1,2670000);
   audio=(LabAudio.Audio)finish.invoke(writer);check(audio.duration==3750,"bounded timestamp rounding does not accumulate into caption drift");
   reject(root,"gap",5000000);reject(root,"overlap",500000);
+  for(int rate:new int[]{11025,22050,44100}){
+   writer=writer(root,"fractional-"+rate);samples(writer,rate*10,rate,1,0);audio=(LabAudio.Audio)finish.invoke(writer);
+   check(audio.chunks.size()==1&&audio.duration==10000&&audio.chunks.get(0).file.length()==320044,"fractional rates finish exactly on the chunk boundary without a phantom tail");
+  }
+  writer=writer(root,"maximum");for(int second=0;second<600;second++)samples(writer,44100,44100,1,second*1000000L);
+  audio=(LabAudio.Audio)finish.invoke(writer);check(audio.chunks.size()==60&&audio.duration==600000,"exactly ten minutes of 44.1kHz audio stays within the duration limit");
  }
 }'''
 

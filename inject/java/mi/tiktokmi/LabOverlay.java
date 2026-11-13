@@ -21,7 +21,7 @@ import android.widget.ScrollView;
 
 /** Foreground-only application views; the host retains gestures outside their bounds. */
 final class LabOverlay {
-    private static LabOverlay current;
+    private static volatile LabOverlay current;
     private static final LabCaptionState CAPTIONS = new LabCaptionState();
     private final Activity activity;
     private final FrameLayout host;
@@ -93,6 +93,7 @@ final class LabOverlay {
         if(!key.equals(selectedKey)){
             revision++;selectedKey=key;record=null;closeMenu();subtitles.hide();subtitles.restore();load();
         }
+        else if(reload&&!loading)load();
         renderSubtitles();
     }
     private void renderSubtitles() {
@@ -103,9 +104,9 @@ final class LabOverlay {
     private void load() {
         if(current!=this||selectedKey.isEmpty())return;
         if(loading){reload=true;return;}
-        loading=true;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();
+        loading=true;reload=false;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();
         LabRecord fresh=LabPlayback.snapshot();
-        Lab.io(()->{
+        if(!Lab.enqueue(()->{
             LabRecord loaded=null;
             try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh);}catch(Exception ignored){}
             LabRecord result=loaded;
@@ -115,7 +116,7 @@ final class LabOverlay {
                 if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;renderSubtitles();if(menu!=null)rebuildMenu();}
                 if(reload||token!=revision){reload=false;load();}
             });
-        });
+        })){loading=false;reload=true;}
     }
     private void toggleMenu() { if(menu==null)rebuildMenu();else closeMenu(); }
     private void closeMenu() { Dialog open=menu;menu=null;removeBlurListener();if(open!=null)open.dismiss();bubble.setContentDescription("打开 Mi 实验室"); }
@@ -179,7 +180,7 @@ final class LabOverlay {
         closeMenu();Lab.current(activity,r->{
             boolean same=current==this&&r.key().equals(selectedKey);if(same)record=r;
             if(r.bilingualComplete()){
-                if(same){boolean show=!subtitles.isVisible();CAPTIONS.set(selectedKey,show);if(show)subtitles.restore();renderSubtitles();}
+                if(same){boolean show=!subtitles.isVisible();CAPTIONS.set(selectedKey,show);if(show){subtitles.restore();LabUi.notice(activity,"已读取保存的字幕");}renderSubtitles();}
             }else Lab.confirmAi(activity,r,()->{
                 if(current==this&&r.key().equals(selectedKey)){CAPTIONS.set(selectedKey,true);subtitles.restore();}
                 LabJobs.generate(activity,r);load();
@@ -212,11 +213,12 @@ final class LabOverlay {
     private void favorite() {
         closeMenu();Lab.current(activity,r->{
             Context app=activity.getApplicationContext();
-            Lab.io(()->{
+            if(!Lab.enqueue(()->{
+                if(current!=this||!r.scope.equals(LabPlayback.scope()))return;
                 try{LabRecord saved=LabStore.update(app,r.scope,r.id,v->v.favorite=!v.favorite);
                     Lab.MAIN.post(()->{if(current==this&&saved.scope.equals(LabPlayback.scope())){LabUi.notice(activity,saved.favorite?"已加入实验室收藏":"已取消实验室收藏");load();}});
-                }catch(Exception e){Lab.MAIN.post(()->LabUi.notice(activity,"无法更新收藏，请重试"));}
-            });
+                }catch(Exception e){Lab.MAIN.post(()->{if(current==this&&r.scope.equals(LabPlayback.scope()))LabUi.notice(activity,"无法更新收藏，请重试");});}
+            }))LabUi.notice(activity,"操作较多，请稍后重试");
         });
     }
     private void placeBubble() {
