@@ -20,9 +20,9 @@ Keeps TikTok's own package, `com.zhiliaoapp.musically`, so it goes in **instead
 of** the official app rather than beside it: uninstall TikTok first, then
 install this. arm64 only. No root.
 
-Everything the mod adds is on one screen: **Settings and privacy → TikTok Mi**,
-the first row. There is no second icon on the home screen — the mod goes in
-through TikTok's own settings and nowhere else.
+The mod's main settings are in **Settings and privacy → TikTok Mi**, the first
+row. The optional **Mi 实验室** has a separate launcher entry and its own
+settings, video library and movable in-app button. It starts switched off.
 
 Nothing here is hidden from the person using it. Every switch says what it does
 and what it does not reach, the mod keeps a diary of what it saw that can be
@@ -30,6 +30,45 @@ copied out in one tap, and the parts that cannot work are written down rather
 than quietly left broken.
 
 ## What it adds
+
+<details>
+<summary><b>Mi 实验室: subtitles, explanations and a personal video library</b></summary>
+
+Open **Mi 实验室**, enable the floating button, and configure your own OpenAI
+API key and a model supporting Responses and structured outputs. Visual
+explanations also require image input. The interface uses black and white
+with pink icons, independently of TikTok's appearance settings.
+
+While viewing a video, the button can make bilingual subtitles, explain the
+video, save it to a local collection or download it for offline replay.
+Explanations and follow-up questions first make any missing subtitles, then
+reuse those same saved originals and translations. Showing existing subtitles
+does not make a network request. Transcription uses the video's own audio
+track, rather than its separately published music.
+
+**Whisper is the default**, using its segment timestamps. GPT Transcribe is
+an experimental alternative with approximate ten-second caption intervals.
+The choice applies to new subtitles; existing results are retained and
+unfinished work keeps its original transcription model. OpenAI has announced
+Whisper's shutdown for February 26, 2027; see its
+[transcription documentation](https://developers.openai.com/api/docs/guides/speech-to-text).
+
+The library supports favorites, tags, text search, bilingual SRT export and
+offline playback. These favorites do not change TikTok's favorites. Downloaded
+videos are kept separately from temporary processing files; removing a local
+video can retain its subtitles and explanations. Uninstalling the app removes
+its private library, so export subtitles you want to keep. An original link
+can become unavailable if its video was not downloaded.
+
+Audio, subtitle text and any selected frames are sent only to the configured
+OpenAI account and incur API charges. The key is encrypted using Android
+Keystore and kept outside app backups. Failed or cancelled work retains
+completed subtitle stages for a manual retry; paid work does not restart
+automatically after the process ends. Current audio analysis is limited to
+ten-minute videos; downloads are limited to 320 MB. Frame analysis requires
+Android 8.1 or later. Live streams and photo posts are not supported.
+
+</details>
 
 <details>
 <summary><b>The country the app thinks you are in</b></summary>

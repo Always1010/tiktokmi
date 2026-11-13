@@ -7,7 +7,7 @@ public final class VideoActions {
  static void accountChanged(){selected=null;selectedView=new WeakReference<View>(null);}
  static void selected(Object holder,Object post){
   Object content=NativeRead.get(holder,"getContentView");
-  if(content instanceof View){selected=post;selectedView=new WeakReference<View>((View)content);Repost.reload();}
+  if(content instanceof View){selected=post;selectedView=new WeakReference<View>((View)content);LabPlayback.selected(holder,post);Repost.reload();}
  }
  public static String currentId(){Object post=downloadPost();return post==null?null:NativeRead.aid(post);}
  public static long currentPublishedTime(){Object post=downloadPost();return post==null?0:NativeRead.number(NativeRead.get(post,"getCreateTime"));}

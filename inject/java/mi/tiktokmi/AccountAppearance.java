@@ -42,6 +42,7 @@ public final class AccountAppearance {
         FeedRail.reloadSettings();
         FeedBlacklist.reload();PlayerTools.accountChanged();
         VideoActions.accountChanged();ProfileLayout.reload();MessageTimes.reload();ModNotifications.reload();Repost.reload();
+        Lab.accountChanged();
         new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
             if (change != revision) return;
             Themes.repaintVisible();Accent.refreshLikeViews();

@@ -35,8 +35,19 @@ public final class Account {
 
     private static volatile String id;
     private static volatile String activeId;
+    private static volatile boolean identityKnown;
+    private static final String KEY_CONFIRMED_GUEST="account_confirmed_guest";
     static String activeId(){return activeId;}
     public static String liveId(){return activeId;}
+    static boolean identityKnown(){
+        if(identityKnown)return true;
+        try{SharedPreferences p=prefs();return p!=null&&p.getBoolean(KEY_CONFIRMED_GUEST,false);}
+        catch(RuntimeException unavailable){return true;}
+    }
+    private static void retainGuestState(boolean guest){
+        try{SharedPreferences p=prefs();if(p!=null&&p.getBoolean(KEY_CONFIRMED_GUEST,false)!=guest)p.edit().putBoolean(KEY_CONFIRMED_GUEST,guest).apply();}
+        catch(RuntimeException ignored){}
+    }
     private static volatile String secId;
     private static volatile String profileName;
     private static volatile String profileHandle;
@@ -52,10 +63,13 @@ public final class Account {
     public static String getCurUserId(IAccountUserService service) {
         if (service == null) return null;
         String answer = service.getCurUserId();
+        boolean firstIdentity = !identityKnown;
         // asked on every cell the feed binds; the same answer as last time changes nothing
-        if (answer != null && answer.equals(activeId)) return answer;
+        if (answer != null && answer.equals(activeId)) {identityKnown=true;return answer;}
         activeId=numeric(answer) ? answer : null;
-        if(activeId==null)AccountAppearance.select(null);
+        retainGuestState(activeId==null);
+        identityKnown=true;
+        if(activeId==null){lookedUid=null;AccountAppearance.select(null);if(firstIdentity)Lab.accountChanged();}
         remember(KEY_ID, answer);
         return answer;
     }
@@ -79,7 +93,9 @@ public final class Account {
     public static User getCurUser(IAccountUserService service) {
         if (service == null) return null;
         User user = service.getCurUser();
-        if (user == null) {activeId=null;lookedUid=null;AccountAppearance.select(null);return null;}
+        boolean firstIdentity = !identityKnown;
+        identityKnown=true;
+        if (user == null) {activeId=null;retainGuestState(true);lookedUid=null;AccountAppearance.select(null);if(firstIdentity)Lab.accountChanged();return null;}
         try {
             String uid = user.getUid();
             long now = android.os.SystemClock.uptimeMillis();
@@ -90,6 +106,8 @@ public final class Account {
             lookedUid = uid;
             lookedAt = now;
             activeId=numeric(uid) ? uid : null;
+            retainGuestState(activeId==null);
+            if(activeId==null){AccountAppearance.select(null);if(firstIdentity)Lab.accountChanged();}
             remember(KEY_ID, uid);
             rememberProfile(user);
             BioProof.recover();

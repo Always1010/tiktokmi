@@ -28,6 +28,7 @@ STUBS={
 'com/ss/android/ugc/aweme/IAccountUserService.java':'package com.ss.android.ugc.aweme;public interface IAccountUserService {String getCurUserId();String getCurSecUserId();com.ss.android.ugc.aweme.profile.model.User getCurUser();}',
 }
 STUBS['mi/tiktokmi/FeedRail.java']='package mi.tiktokmi;class FeedRail{static void reloadSettings(){}}'
+STUBS['mi/tiktokmi/Lab.java']='package mi.tiktokmi;class Lab{static int changes;static void accountChanged(){changes++;}}'
 STUBS['mi/tiktokmi/Version.java']='package mi.tiktokmi;class Version{static final boolean LITE=false,TEST=false;static final String MOD="0";}'
 STUBS['mi/tiktokmi/FeedBlacklist.java']='package mi.tiktokmi;class FeedBlacklist{static void reload(){}}'
 STUBS['mi/tiktokmi/PlayerTools.java']='package mi.tiktokmi;class PlayerTools{static void accountChanged(){} static void cancelSmooth(){}}'
@@ -45,9 +46,29 @@ public class AppearanceHarness {
   Context ctx=new Context();ctx.files=new java.io.File(args[0]);Margy.ctx=ctx;
   SharedPreferences legacy=ctx.getSharedPreferences("mod",0);
   legacy.edit().putString("account_id","111").putInt("accent",123).putBoolean("profile_gradient_on",true).putString("font","file").putString("profile_sync_token","secret").apply();
+  check(!Account.identityKnown() && "111".equals(Account.id()),"stored identity is available before the native service answers");
+  Account.getCurUserId(null);Account.getCurUser(null);check(!Account.identityKnown(),"absent service does not confirm identity");
+  if(args.length>1&&args[1].equals("restored-guest")){
+   legacy.edit().putBoolean("account_confirmed_guest",true).apply();
+   check(Account.identityKnown()&&Account.liveId()==null&&"111".equals(Account.id()),"persisted confirmed logout survives process initialization without exposing cached owner as live");
+   Account.getCurUser(new Service(new User("111","Name","name")));
+   check("111".equals(Account.liveId())&&!legacy.getBoolean("account_confirmed_guest",true),"confirmed sign-in clears persisted guest state");return;
+  }
+  if(args.length>1){
+   AccountAppearance.select(null);int previous=Lab.changes;
+   if(args[1].equals("initial-logout-profile"))Account.getCurUser(new Service(null));
+   else Account.getCurUserId(new Service(null){public String getCurUserId(){return null;}});
+   check(Account.identityKnown()&&Account.liveId()==null&&"111".equals(Account.id()),"confirmed null logout preserves legacy stored identity separately");
+   check(Lab.changes>previous,"first confirmed guest refreshes the lab even when appearance was already guest");
+   previous=Lab.changes;Account.getCurUserId(new Service(null));check(Lab.changes==previous,"repeated confirmed guest does not repeatedly refresh");
+   Account.getCurUser(new Service(new User("111","Name","name")));check(Account.identityKnown()&&"111".equals(Account.liveId()),"same stored user becomes confirmed live identity");
+   Account.getCurUserId(new Service(null));check(Account.liveId()==null,"empty user ID confirms logout");
+   Account.getCurUser(new Service(new User("111","Name","name")));check("111".equals(Account.liveId()),"rapid same-user sign-in is not hidden by profile throttling");
+   return;
+  }
   java.io.File old=new java.io.File(ctx.files,"tiktokmi/font");old.getParentFile().mkdirs();java.nio.file.Files.write(old.toPath(),new byte[]{1,2});
   Service a=new Service(new User("111","Lolipuzik1","lolipuzik1")),b=new Service(new User("222","Bob2","bob2"));
-  Account.getCurUser(a);SharedPreferences one=AccountAppearance.prefs(ctx);
+  Account.getCurUser(a);check(Account.identityKnown()&&"111".equals(Account.liveId()),"native profile confirms current identity");SharedPreferences one=AccountAppearance.prefs(ctx);
   check(one.getInt("accent",0)==123 && one.getBoolean("profile_gradient_on",false),"the one set starts from the old settings");
   check(Accent.colour()==123,"actual accent cache starts with them");
   check(!one.contains("profile_sync_token"),"verification secrets stay out of appearance storage");
@@ -61,7 +82,7 @@ public class AppearanceHarness {
   Account.rememberProfile(new com.ss.android.ugc.profile.platform.base.data.UserProfileInfo("111","Wrong1","lolipuzik1"));
   check("Lolipuzik1".equals(Account.canonicalName("111","Wrong1")),"secondary profile model cannot replace authoritative nickname");
   check("Other7".equals(Account.canonicalName("999","Other7")),"another profile unchanged");
-  Account.getCurUser(new Service(null));check(AccountAppearance.SHARED.equals(AccountAppearance.scope(ctx)) && AccountAppearance.prefs(ctx).getInt("accent",0)==456,"signed out, the settings are still there");
+  Account.getCurUser(new Service(null));check(Account.identityKnown()&&Account.liveId()==null&&"111".equals(Account.id()),"native null profile confirms logout while retaining stored identity");check(AccountAppearance.SHARED.equals(AccountAppearance.scope(ctx)) && AccountAppearance.prefs(ctx).getInt("accent",0)==456,"signed out, the settings are still there");
   Account.getCurUser(b);check(AccountAppearance.prefs(ctx).getInt("accent",0)==456 && Accent.colour()==456,"and after signing in again");
   // settings that were kept an account: the one set is a copy of the last account's
   Context kept=new Context();kept.files=new java.io.File(args[0],"kept");
@@ -109,5 +130,6 @@ class AppearanceRuntimeTest(unittest.TestCase):
     target=work/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(content,encoding='utf-8')
    built=subprocess.run(['javac','-source','8','-target','8','-encoding','UTF-8','-d',str(work)]+[str(work/name) for name in sources],capture_output=True,text=True)
    self.assertEqual(0,built.returncode,built.stderr)
-   run=subprocess.run(['java','-cp',str(work),'mi.tiktokmi.AppearanceHarness',str(work/'files')],capture_output=True,text=True)
-   self.assertEqual(0,run.returncode,run.stderr)
+   for phase in ([],['initial-logout'],['initial-logout-profile'],['restored-guest']):
+    run=subprocess.run(['java','-cp',str(work),'mi.tiktokmi.AppearanceHarness',str(work/'files')]+phase,capture_output=True,text=True)
+    self.assertEqual(0,run.returncode,run.stderr)

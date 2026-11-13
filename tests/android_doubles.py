@@ -62,6 +62,9 @@ def with_mod(sources):
     """Add whichever of the helpers a set of sources uses and does not bring."""
     doubles = mod_doubles()
     everything = ' '.join(sources.values())
+    if 'Lab.accountChanged(' in everything:
+        sources.setdefault('mi/tiktokmi/Lab.java',
+                           'package mi.tiktokmi;final class Lab{static void accountChanged(){}}')
     if 'Probe.' in everything:
         sources.setdefault('mi/tiktokmi/Probe.java', doubles['mi/tiktokmi/Probe.java'])
     if 'Local.of(' in everything:

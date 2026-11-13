@@ -24,6 +24,7 @@ class GlassVideoTest(unittest.TestCase):
             'android/view/SurfaceView.java': 'package android.view;public class SurfaceView extends View{public Holder getHolder(){return new Holder();}public static class Holder{public Surface getSurface(){return new Surface();}}}',
             'mi/tiktokmi/Design.java': 'package mi.tiktokmi;class Design{static boolean enabled=true;static boolean frosted(){return enabled;}}',
             'mi/tiktokmi/PlayerTools.java': 'package mi.tiktokmi;class PlayerTools{static void heard(Object controller,String aid){}}',
+            'mi/tiktokmi/LabPlayback.java': 'package mi.tiktokmi;class LabPlayback{static void event(Object owner,String aid,boolean resumed){}static void paused(Object owner,String aid){}}',
             'mi/tiktokmi/GlassBackdrop.java': 'package mi.tiktokmi;class GlassBackdrop{static int events,selections,frames;static void textureUpdated(android.graphics.SurfaceTexture t){}static void frameAvailable(){frames++;}static void videoChanged(boolean selected){events++;if(selected)selections++;}}',
             'mi/tiktokmi/Test.java': HARNESS,
         }
