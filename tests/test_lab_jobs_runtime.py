@@ -1,0 +1,130 @@
+"""Shared subtitle checkpoints must gate every paid summary and question request."""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_lab_store_runtime import JSON_ARRAY, JSON_OBJECT
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+HARNESS = r'''package mi.tiktokmi;
+import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
+public class Test {
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper;static String activeId="video";
+ static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
+ static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
+ static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
+ static JSONObject output(String text)throws Exception{return new JSONObject().put("status","completed").put("output_text","wrong convenience field").put("output",new JSONArray().put(new JSONObject().put("type","reasoning")).put(new JSONObject().put("type","message").put("role","assistant").put("content",new JSONArray().put(new JSONObject().put("type","output_text").put("text",text)))));}
+ static class Connection extends HttpsURLConnection {
+  final ByteArrayOutputStream posted=new ByteArrayOutputStream();int code;String result;
+  Connection(URL u){super(u);}
+  public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
+  public String getCipherSuite(){return "test";}public java.security.cert.Certificate[] getLocalCertificates(){return null;}public java.security.cert.Certificate[] getServerCertificates(){return null;}
+  public OutputStream getOutputStream(){return posted;}
+  public int getResponseCode()throws IOException{if(result!=null)return code;try{
+   check(url.getHost().equals("api.openai.com"),"only official API receives credentials");check(getRequestProperty("Authorization").equals("Bearer test-key"),"API authorization");
+   if(url.getPath().endsWith("transcriptions")){
+    speech++;String body=posted.toString("UTF-8");boolean timed=body.contains("whisper-1");
+    LabRecord started=LabStore.get(context,"account",activeId);check(started.asrModel.equals(timed?"whisper-1":"gpt-transcribe"),"engine persisted before request");
+    check(!body.contains("name=\"language\""),"source language is automatic");
+    if(timed){
+     whisper++;check(body.contains("verbose_json")&&body.contains("name=\"timestamp_granularities[]\"")&&body.contains("segment"),"Whisper segment request fields");
+     if(failWhisper){failWhisper=false;code=503;result="{}";return code;}
+     JSONObject transcript=new JSONObject().put("text","hello world").put("segments",new JSONArray().put(new JSONObject().put("start",0.2).put("end",2).put("text","hello")).put(new JSONObject().put("start",3).put("end",badWhisper?25:5).put("text","world")));
+     result=transcript.toString();code=200;return code;
+    }
+    speechChunks++;check(body.contains("gpt-transcribe")&&!body.contains("timestamp_granularities"),"experimental chunk request");
+    if(speechChunks==2&&failSpeech){failSpeech=false;code=503;result="{}";return code;}
+    code=200;result=new JSONObject().put("text",speechChunks==1?"hello":"world").toString();return code;
+   }
+   JSONObject request=new JSONObject(posted.toString("UTF-8"));check(Boolean.FALSE.equals(request.get("store")),"responses must disable storage");
+   if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
+   else{analysis++;LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
+   code=200;return code;
+  }catch(Exception e){throw new IOException(e);}}
+  public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(result.getBytes("UTF-8"));}
+ }
+ static android.content.Context context;
+ static LabRecord video(String id)throws Exception{activeId=id;LabRecord r=new LabRecord();r.scope="account";r.id=id;LabStore.remember(context,r);try(FileOutputStream out=new FileOutputStream(LabStore.video(context,r))){out.write(1);}return r;}
+ static void badSegment(Object start,Object end)throws Exception{JSONObject raw=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",start).put("end",end).put("text","text")));try{LabOpenAi.parseSegments(raw,750,20000);throw new AssertionError("accepted bad segment");}catch(LabJobs.Failure expected){}}
+
+ public static void main(String[] args)throws Exception{
+  URL.setURLStreamHandlerFactory(protocol->protocol.equals("https")?new URLStreamHandler(){protected URLConnection openConnection(URL u){return new Connection(u);}}:null);
+  context=new android.content.Context(new File(args[0]));LabRecord r=new LabRecord();r.scope="account";r.id="video";LabStore.remember(context,r);
+  try(FileOutputStream out=new FileOutputStream(LabStore.video(context,r))){out.write(1);}
+  LabJobs.generate(context,r);done(r);LabRecord partial=LabStore.get(context,r.scope,r.id);check(whisper==1&&speechChunks==0&&partial.cues.size()==2&&partial.transcriptionComplete&&!partial.bilingualComplete(),"Whisper default persists all original segments before failed translation");
+  check(partial.asrModel.equals("whisper-1")&&partial.timing.equals("segments")&&partial.cues.get(0).startMs==950&&partial.cues.get(0).endMs==2750&&partial.cues.get(1).startMs==3750,"real segment times include original PTS offset");
+  LabConfig.selected="gpt-transcribe";LabJobs.generate(context,r);done(r);LabRecord complete=LabStore.get(context,r.scope,r.id);check(whisper==1&&translation==2&&complete.bilingualComplete(),"translation retry reuses original Whisper even after engine preference changed");
+  LabJobs.summarize(context,r,false);done(r);check(analysis==1&&LabStore.get(context,r.scope,r.id).bilingualComplete(),"summary failure retains bilingual subtitles");
+  LabJobs.summarize(context,r,false);done(r);check(analysis==2&&LabStore.get(context,r.scope,r.id).summary.equals("saved answer"),"summary retry stores answer");
+  LabJobs.summarize(context,r,false);done(r);check(analysis==2,"unchanged summary input is cached");
+  LabJobs.ask(context,r,"question",false);done(r);check(whisper==1&&translation==2&&analysis==3&&LabStore.get(context,r.scope,r.id).messages.size()==2,"question reuses same bilingual Whisper subtitles");
+  LabJobs.summarize(context,r,true);done(r);check(whisper==1&&translation==2&&analysis==4&&LabStore.get(context,r.scope,r.id).visualSummary.equals("saved answer"),"visual analysis reuses Whisper subtitles");
+  LabRecord fallback=video("fallback");LabConfig.selected="gpt-transcribe";LabJobs.generate(context,fallback);done(fallback);partial=LabStore.get(context,fallback.scope,fallback.id);check(speechChunks==2&&partial.cues.size()==1&&!partial.transcriptionComplete&&partial.asrModel.equals("gpt-transcribe"),"experimental engine checkpoints each completed original chunk");
+  LabConfig.selected="whisper-1";LabJobs.generate(context,fallback);done(fallback);check(speechChunks==3&&whisper==1&&LabStore.get(context,fallback.scope,fallback.id).bilingualComplete(),"unfinished fallback engine stays sticky across preference changes");
+  LabRecord retry=video("whisper-retry");failWhisper=true;LabJobs.generate(context,retry);done(retry);check(whisper==2&&!LabStore.get(context,retry.scope,retry.id).transcriptionComplete,"whole Whisper failure leaves no original completion");
+  LabConfig.selected="gpt-transcribe";LabJobs.generate(context,retry);done(retry);check(whisper==3&&speechChunks==3&&LabStore.get(context,retry.scope,retry.id).bilingualComplete(),"failed Whisper request retains engine for explicit retry");
+  LabRecord invalid=video("invalid");LabConfig.selected="whisper-1";badWhisper=true;LabJobs.generate(context,invalid);done(invalid);LabRecord rejected=LabStore.get(context,invalid.scope,invalid.id);check(rejected.cues.isEmpty()&&!rejected.transcriptionComplete,"bad later segment never publishes a partial Whisper result");badWhisper=false;
+  LabRecord legacy=video("legacy");LabStore.update(context,legacy.scope,legacy.id,x->{x.mediaHash="original-audio-hash";x.cues.add(new LabCue(0,750,10750,"legacy original",""));x.timing="chunks";});LabConfig.selected="whisper-1";int oldWhisper=whisper;LabJobs.generate(context,legacy);done(legacy);check(whisper==oldWhisper&&speechChunks==4&&LabStore.get(context,legacy.scope,legacy.id).asrModel.equals("gpt-transcribe"),"legacy chunk checkpoints infer their original engine");
+  LabRecord changed=video("changed");LabStore.update(context,changed.scope,changed.id,x->{x.mediaHash="different-source";x.asrModel="gpt-transcribe";x.cues.add(new LabCue(0,750,10750,"old original",""));x.summary="old";x.visualSummary="old visual";x.messages.add(new LabRecord.Message("user","old question"));});LabJobs.generate(context,changed);done(changed);LabRecord replaced=LabStore.get(context,changed.scope,changed.id);check(whisper==oldWhisper+1&&replaced.asrModel.equals("whisper-1")&&replaced.summary.isEmpty()&&replaced.visualSummary.isEmpty()&&replaced.messages.isEmpty(),"changed source resets engine to new selection and clears stale generated context");
+  activeId="video";
+  LabRecord snap=r.copy();LabJobs.ask(context,r,"snapshot",false);r.scope="changed";r.id="changed";done(snap);check(LabStore.get(context,"changed","changed")==null&&LabStore.get(context,"account","video").messages.size()==4,"job account and ID are captured");
+  badSegment(-1,2);badSegment(0,21);badSegment(2,1);badSegment(Double.NaN,2);badSegment(0,Double.POSITIVE_INFINITY);badSegment("0",2);
+  JSONObject unordered=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",2).put("end",3).put("text","one")).put(new JSONObject().put("start",1).put("end",4).put("text","two")));try{LabOpenAi.parseSegments(unordered,0,20000);throw new AssertionError("accepted unordered segments");}catch(LabJobs.Failure good){}
+  JSONObject overlap=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",1).put("end",3).put("text","one")).put(new JSONObject().put("start",2).put("end",4).put("text","two")));
+  check(LabOpenAi.parseSegments(overlap,0,20000).get(1).startMs==2000,"overlapping speech retains provider start times");
+  JSONObject rounding=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",-.02).put("end",20.02).put("text","rounded")));
+  List<LabCue> bounded=LabOpenAi.parseSegments(rounding,750,20000);check(bounded.get(0).startMs==750&&bounded.get(0).endMs==20750,"minor timestamp rounding is clipped to real uploaded audio bounds");
+  check(LabOpenAi.outputText(output("actual output")).equals("actual output"),"parse real output items");
+  reject(new JSONObject().put("status","incomplete").put("output",new JSONArray()));
+  reject(new JSONObject().put("status","completed").put("output",new JSONArray().put(new JSONObject().put("type","message").put("content",new JSONArray().put(new JSONObject().put("type","refusal"))))));
+  List<LabCue> expected=Arrays.asList(new LabCue(3,0,10,"a",""),new LabCue(7,10,20,"b",""));
+  JSONObject valid=new JSONObject("{\"cues\":[{\"id\":7,\"translation\":\"乙\"},{\"id\":3,\"translation\":\"甲\"}]}");check(LabOpenAi.parseTranslations(valid,expected).get(3).equals("甲"),"translation IDs map independent of order");
+  for(String bad:new String[]{"{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":3,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":8,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"}]}","{\"cues\":[{\"id\":\"3\",\"translation\":\"甲\"},{\"id\":7,\"translation\":\"乙\"}]}"}){
+   try{LabOpenAi.parseTranslations(new JSONObject(bad),expected);throw new AssertionError("accepted mismatched IDs");}catch(LabJobs.Failure good){}
+  }
+ }
+}'''
+
+
+class LabJobsRuntimeTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_shared_subtitle_pipeline_retry_and_response_validation(self):
+        json_object = JSON_OBJECT.replace("public JSONObject(){}", '''public Object get(String k){return data.get(k);}public JSONObject optJSONObject(String k){Object v=data.get(k);return v instanceof JSONObject?(JSONObject)v:null;}public JSONObject getJSONObject(String k){return (JSONObject)data.get(k);}public JSONArray getJSONArray(String k){return (JSONArray)data.get(k);}public String optString(String k){return optString(k,"");}public JSONObject(){}''')
+        json_object = json_object.replace("return Long.valueOf(token);", "if(token.indexOf('.')>=0)return Double.valueOf(token);return Long.valueOf(token);")
+        json_array = JSON_ARRAY.replace("final List<Object>", "public Object get(int i){return data.get(i);}public JSONObject getJSONObject(int i){return (JSONObject)data.get(i);}final List<Object>")
+        sources = {
+            "org/json/JSONObject.java": json_object,
+            "org/json/JSONArray.java": json_array,
+            "android/content/Context.java": """package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public Context getApplicationContext(){return this;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}""",
+            "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
+            "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper l){}public void post(Runnable r){r.run();}}",
+            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static String selected=\"whisper-1\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){return \"test-key\";}static String model(android.content.Context c){return \"test-model\";}}",
+            "mi/tiktokmi/LabAudio.java": """package mi.tiktokmi;import java.io.*;import java.util.*;import org.json.*;class LabAudio{
+             static class Chunk{int id;long startMs,endMs;File file;Chunk(int id,File f){this.id=id;startMs=750+id*10000;endMs=startMs+10000;file=f;}}
+             static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}
+             static Audio decode(File f,File work,LabJobs.Control ctl)throws Exception{File wav=new File(work,"test.wav");try(FileOutputStream out=new FileOutputStream(wav)){out.write(new byte[100]);}return new Audio(wav);}
+             static File fullWav(Audio audio,File work,LabJobs.Control ctl)throws Exception{File f=new File(work,"whole.wav");try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(640044);}return f;}
+             static JSONArray frames(File f,long duration,LabJobs.Control ctl){return new JSONArray();}
+             static byte[] read(File f,int max)throws Exception{return java.nio.file.Files.readAllBytes(f.toPath());}
+            }""",
+            "mi/tiktokmi/Test.java": HARNESS,
+        }
+        for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi"):
+            sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            for name, source in sources.items():
+                target = work / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(source)
+            compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", str(work / "app")], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,147 @@
+"""Exercise personal-library persistence, isolation and cache deletion boundaries."""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+# A deliberately small JSON double with actual disk serialization and parsing.
+JSON_OBJECT = r'''package org.json;import java.util.*;
+public class JSONObject {
+ final Map<String,Object> data=new LinkedHashMap<>();
+ public JSONObject(){}
+ public JSONObject(String raw){Object parsed=new Parser(raw).read();if(!(parsed instanceof JSONObject))throw new IllegalArgumentException();data.putAll(((JSONObject)parsed).data);}
+ public JSONObject put(String k,Object v){data.put(k,v);return this;}
+ public String getString(String k){Object v=data.get(k);if(!(v instanceof String))throw new IllegalArgumentException();return (String)v;}
+ public String optString(String k,String d){Object v=data.get(k);return v instanceof String?(String)v:d;}
+ public int optInt(String k,int d){Object v=data.get(k);return v instanceof Number?((Number)v).intValue():d;}
+ public long optLong(String k,long d){Object v=data.get(k);return v instanceof Number?((Number)v).longValue():d;}
+ public boolean optBoolean(String k,boolean d){Object v=data.get(k);return v instanceof Boolean?(Boolean)v:d;}
+ public JSONArray optJSONArray(String k){Object v=data.get(k);return v instanceof JSONArray?(JSONArray)v:null;}
+ public String toString(){StringJoiner j=new StringJoiner(",","{","}");for(Map.Entry<String,Object> e:data.entrySet())j.add(encode(e.getKey())+":"+encode(e.getValue()));return j.toString();}
+ static String encode(Object v){if(v==null)return "null";if(!(v instanceof String))return v.toString();StringBuilder b=new StringBuilder("\"");for(char c:((String)v).toCharArray()){switch(c){case '"':b.append("\\\"");break;case '\\':b.append("\\\\");break;case '\n':b.append("\\n");break;case '\r':b.append("\\r");break;case '\t':b.append("\\t");break;default:if(c<32)b.append(String.format("\\u%04x",(int)c));else b.append(c);}}return b.append('"').toString();}
+ static class Parser{
+  final String s;int p;Parser(String s){this.s=s;}
+  void ws(){while(p<s.length()&&Character.isWhitespace(s.charAt(p)))p++;}
+  char next(){if(p>=s.length())throw new IllegalArgumentException();return s.charAt(p++);}
+  void expect(char c){ws();if(next()!=c)throw new IllegalArgumentException();}
+  Object read(){Object v=value();ws();if(p!=s.length())throw new IllegalArgumentException();return v;}
+  String string(){expect('"');StringBuilder b=new StringBuilder();for(;;){char c=next();if(c=='"')return b.toString();if(c=='\\'){c=next();switch(c){case 'n':c='\n';break;case 'r':c='\r';break;case 't':c='\t';break;case 'u':c=(char)Integer.parseInt(s.substring(p,p+4),16);p+=4;break;}}b.append(c);}}
+  Object value(){ws();char c=s.charAt(p);if(c=='"')return string();if(c=='{'){p++;JSONObject o=new JSONObject();ws();if(s.charAt(p)=='}'){p++;return o;}for(;;){String k=string();expect(':');o.put(k,value());ws();c=next();if(c=='}')return o;if(c!=',')throw new IllegalArgumentException();}}if(c=='['){p++;JSONArray a=new JSONArray();ws();if(s.charAt(p)==']'){p++;return a;}for(;;){a.put(value());ws();c=next();if(c==']')return a;if(c!=',')throw new IllegalArgumentException();}}int start=p;while(p<s.length()&&",]} \n\r\t".indexOf(s.charAt(p))<0)p++;String token=s.substring(start,p);if(token.equals("true"))return true;if(token.equals("false"))return false;if(token.equals("null"))return null;return Long.valueOf(token);}
+ }
+}'''
+JSON_ARRAY = r'''package org.json;import java.util.*;public class JSONArray{
+ final List<Object> data=new ArrayList<>();public JSONArray put(Object v){data.add(v);return this;}
+ public int length(){return data.size();}public Object opt(int i){return i>=0&&i<data.size()?data.get(i):null;}
+ public JSONObject optJSONObject(int i){Object v=opt(i);return v instanceof JSONObject?(JSONObject)v:null;}
+ public String toString(){StringJoiner j=new StringJoiner(",","[","]");for(Object v:data)j.add(JSONObject.encode(v));return j.toString();}
+}'''
+
+HARNESS = r'''package mi.tiktokmi;import java.io.*;import java.nio.file.*;import java.util.*;
+public class Test {
+ static void check(boolean v,String what){if(!v)throw new AssertionError(what);}
+ static void write(File f,String s)throws Exception{f.getParentFile().mkdirs();Files.writeString(f.toPath(),s);}
+ static LabRecord snapshot(String scope,String id){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.title="A \"title\"\n中文";r.sources.add("https://example.test/one");return r;}
+ public static void main(String[] args)throws Exception{
+  android.content.Context c=new android.content.Context(new File(args[0]));
+  if(args.length>1){LabRecord r=LabStore.get(c,"one","a");check(r!=null&&r.summary.equals("saved summary")&&r.favorite&&r.tags.size()==1&&r.bilingualComplete()&&r.asrModel.equals("whisper-1"),"fresh process reads the complete record and its original transcription model");return;}
+  LabRecord legacy=LabRecord.from(new org.json.JSONObject("{\"version\":1,\"scope\":\"legacy\",\"id\":\"old\"}"));check(legacy.asrModel.isEmpty(),"older library records keep an unspecified transcription model");
+  LabRecord source=snapshot("one","a");source.summary="untrusted snapshot";LabRecord initial=LabStore.remember(c,source);
+  check(initial.summary.isEmpty()&&!initial.favorite,"remember accepts only source metadata");
+  source.sources.clear();check(LabStore.get(c,"one","a").sources.size()==1,"snapshot is detached");
+  LabRecord generated=LabStore.update(c,"one","a",r->{r.favorite=true;r.tags.add("saved");r.summary="saved summary";r.visualSummary="visual";r.transcript="hello\nworld";r.mediaHash="hash";r.asrModel="whisper-1";r.transcriptionComplete=true;r.cues.add(new LabCue(7,10,100,"hello","你好"));r.messages.add(new LabRecord.Message("user","question"));});
+  long created=generated.createdAt;
+  generated.cues.get(0).translation="mutated";generated.messages.get(0).text="mutated";generated.tags.clear();
+  LabRecord fresh=LabStore.get(c,"one","a");check(fresh.bilingualComplete()&&fresh.cues.get(0).translation.equals("你好")&&fresh.messages.get(0).text.equals("question")&&fresh.tags.size()==1,"nested reads are detached");
+  LabRecord refreshed=snapshot("one","a");refreshed.title="new title";refreshed.sources.set(0,"https://example.test/refreshed");LabRecord merged=LabStore.remember(c,refreshed);
+  check(merged.summary.equals("saved summary")&&merged.visualSummary.equals("visual")&&merged.favorite&&merged.tags.size()==1&&merged.cues.size()==1&&merged.createdAt==created&&merged.sources.get(0).endsWith("refreshed")&&merged.asrModel.equals("whisper-1"),"refresh preserves generated data and original transcription model");
+  LabStore.remember(c,snapshot("two","a"));check(!LabStore.get(c,"two","a").favorite&&LabStore.list(c,"one").size()==1,"accounts isolated");
+  File damaged=LabStore.directory(c,"one","damaged");write(new File(damaged,"record.json"),"{invalid");check(LabStore.list(c,"one").size()==1&&LabStore.get(c,"one","damaged")==null,"malformed files skipped");
+  File old=LabStore.directory(c,"one","a");write(new File(old,"record.json.tmp"),"partial");check(LabStore.get(c,"one","a").summary.equals("saved summary"),"interrupted write preserves prior record");
+  try{LabStore.update(c,"one","a",r->{r.summary="broken";throw new IllegalStateException();});throw new AssertionError();}catch(IllegalStateException expected){}
+  check(LabStore.get(c,"one","a").summary.equals("saved summary"),"editor failure preserves prior record");
+  check(!LabStore.offline(c,fresh),"no implicit video save");write(LabStore.video(c,fresh),"video");write(new File(LabStore.work(c,fresh),"audio.wav"),"cache");
+  long bytes=LabStore.bytes(c,"one");LabStore.clearWork(c);check(LabStore.offline(c,fresh)&&LabStore.get(c,"one","a").bilingualComplete()&&LabStore.bytes(c,"one")==bytes,"clear cache preserves saved video and records");
+  LabStore.removeVideo(c,fresh);check(!LabStore.offline(c,fresh)&&LabStore.get(c,"one","a").summary.equals("saved summary"),"remove video preserves record");
+  LabRecord odd=snapshot("../scope","../../id");File oddDir=LabStore.directory(c,odd.scope,odd.id);check(oddDir.toPath().startsWith(c.getFilesDir().toPath()),"identities are hashed");
+  LabStore.remember(c,odd);File external=new File(c.getFilesDir(),"outside");write(new File(external,"keep"),"outside");Files.createSymbolicLink(new File(oddDir,"escape").toPath(),external.toPath());LabStore.delete(c,odd.scope,odd.id);check(new File(external,"keep").isFile(),"delete does not follow symlinks");
+  File otherVideo=LabStore.video(c,LabStore.get(c,"two","a"));write(otherVideo,"other video");LabStore.delete(c,"two","a");check(LabStore.get(c,"two","a")==null&&LabStore.get(c,"one","a")!=null,"delete is scoped");
+  LabRecord count=snapshot("one","count");LabStore.remember(c,count);List<Thread> threads=new ArrayList<>();for(int i=0;i<4;i++){Thread t=new Thread(()->{for(int n=0;n<20;n++)LabStore.update(c,"one","count",r->r.durationMs++);});threads.add(t);t.start();}for(Thread t:threads)t.join();check(LabStore.get(c,"one","count").durationMs==80,"updates load latest under lock");
+  check(LabCue.index(fresh.cues,10)==0&&LabCue.index(fresh.cues,99)==0&&LabCue.index(fresh.cues,100)==-1&&LabCue.index(fresh.cues,0)==-1,"half-open cue ranges");
+ }
+}'''
+
+
+class LabStoreRuntimeTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_settings_defaults_and_secure_storage_fails_closed(self):
+        sources = {
+            "android/content/Context.java": '''package android.content;import java.io.File;public class Context{public static final int MODE_PRIVATE=0;final File root;final SharedPreferences preferences=new SharedPreferences();public Context(File root){this.root=root;}public File getNoBackupFilesDir(){return new File(root,"no-backup");}public SharedPreferences getSharedPreferences(String n,int m){if(!n.equals("mi_lab"))throw new AssertionError();return preferences;}}''',
+            "android/content/SharedPreferences.java": '''package android.content;import java.util.*;public class SharedPreferences{final Map<String,Object> map=new HashMap<>();public boolean getBoolean(String k,boolean d){return map.containsKey(k)?(Boolean)map.get(k):d;}public String getString(String k,String d){return (String)map.getOrDefault(k,d);}public Editor edit(){return new Editor();}public class Editor{public Editor putBoolean(String k,boolean v){map.put(k,v);return this;}public Editor putString(String k,String v){map.put(k,v);return this;}public void apply(){}}}''',
+            "android/security/keystore/KeyProperties.java": '''package android.security.keystore;public class KeyProperties{public static final String KEY_ALGORITHM_AES="AES",BLOCK_MODE_GCM="GCM",ENCRYPTION_PADDING_NONE="NoPadding";public static final int PURPOSE_ENCRYPT=1,PURPOSE_DECRYPT=2;}''',
+            "android/security/keystore/KeyGenParameterSpec.java": '''package android.security.keystore;public class KeyGenParameterSpec implements java.security.spec.AlgorithmParameterSpec{public static class Builder{public Builder(String s,int p){}public Builder setBlockModes(String... v){return this;}public Builder setEncryptionPaddings(String... v){return this;}public Builder setRandomizedEncryptionRequired(boolean b){return this;}public KeyGenParameterSpec build(){return new KeyGenParameterSpec();}}}''',
+            "mi/tiktokmi/LabConfig.java": (ROOT / "inject/java/mi/tiktokmi/LabConfig.java").read_text(),
+            "mi/tiktokmi/Test.java": r'''package mi.tiktokmi;import java.io.*;import java.nio.file.*;public class Test{
+ static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+ public static void main(String[] args)throws Exception{
+  android.content.Context c=new android.content.Context(new File(args[0]));
+  check(!LabConfig.enabled(c)&&!LabConfig.autoCaptions(c)&&LabConfig.model(c).isEmpty()&&LabConfig.key(c).isEmpty(),"first run is disabled with no chosen model or key");
+  LabConfig.setEnabled(c,true);check(LabConfig.autoCaptions(c),"automatic captions default on only after enabling");
+  LabConfig.prefs(c).edit().putBoolean("auto_captions",false).apply();check(!LabConfig.autoCaptions(c),"automatic caption preference applies");
+  LabConfig.setModel(c," chosen-model ");check(LabConfig.model(c).equals("chosen-model"),"model is configurable");
+  check(LabConfig.transcriber(c).equals("whisper-1"),"Whisper is the default transcriber");LabConfig.setTranscriber(c,"gpt-transcribe");check(LabConfig.transcriber(c).equals("gpt-transcribe"),"experimental transcriber is selectable");
+  LabConfig.prefs(c).edit().putString("transcriber","unsupported").apply();check(LabConfig.transcriber(c).equals("whisper-1"),"invalid saved model falls back to Whisper");
+  LabConfig.prefs(c).edit().putBoolean("transcriber",true).apply();check(LabConfig.transcriber(c).equals("whisper-1"),"invalid saved preference type falls back to Whisper");
+  LabConfig.setTranscriber(c,"whisper-1");check(LabConfig.transcriber(c).equals("whisper-1"),"Whisper remains explicitly selectable");
+  try{LabConfig.setTranscriber(c,"unsupported");throw new AssertionError();}catch(IllegalArgumentException expected){}
+  String secret="private-api-key";
+  try{LabConfig.saveKey(c,secret);throw new AssertionError("host must not have AndroidKeyStore");}catch(Exception expected){check(!expected.toString().contains(secret),"sanitized secure storage error");}
+  check(LabConfig.key(c).isEmpty(),"failed key save creates no fallback");
+  File envelope=new File(c.getNoBackupFilesDir(),"mi_lab/key.enc");envelope.getParentFile().mkdirs();Files.writeString(envelope.toPath(),"bad encrypted blob");
+  try{LabConfig.key(c);throw new AssertionError("corrupted encrypted key must fail");}catch(IllegalStateException expected){check(!expected.toString().contains(secret),"sanitized read error");}
+  LabConfig.saveKey(c,"");check(LabConfig.key(c).isEmpty(),"explicit empty key removes encrypted blob");
+ }
+}''',
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            for name, text in sources.items():
+                path = work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", str(work / "app")], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertFalse(any(path.is_file() for path in (work / "app").rglob("*")))
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_persistence_merges_account_isolation_and_deletion(self):
+        sources = {
+            "org/json/JSONObject.java": JSON_OBJECT,
+            "org/json/JSONArray.java": JSON_ARRAY,
+            "android/content/Context.java": '''package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}''',
+            "mi/tiktokmi/Test.java": HARNESS,
+        }
+        for name in ("LabCue", "LabRecord", "LabStore"):
+            sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            for name, text in sources.items():
+                path = work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            for phase in ([], ["restart"]):
+                run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", str(work / "app")] + phase, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            import json
+            saved = list((work / "app/files/mi_lab").glob("*/*/record.json"))
+            self.assertTrue(any(json.loads(path.read_text()).get("summary") == "saved summary" for path in saved if path.parent.name != "damaged" and path.read_text() != "{invalid"))
+
+
+if __name__ == "__main__":
+    unittest.main()
