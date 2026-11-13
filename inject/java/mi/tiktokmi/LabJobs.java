@@ -27,7 +27,7 @@ final class LabJobs {
     private static final LinkedHashMap<String,Job> JOBS=new LinkedHashMap<>();
     private static final Set<Runnable> LISTENERS=new CopyOnWriteArraySet<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    private static final class Job {String credential="",credentialFailure="";final String model,transcriber;final LabRecord snapshot;final String kind;final Control ctl=new Control();volatile String status="等待处理";volatile int progress;volatile boolean busy=true;Job(Context c,LabRecord r,String kind){snapshot=r.copy();this.kind=kind;model=LabConfig.model(c);transcriber=LabConfig.transcriber(c);if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}}}
+    private static final class Job {String credential="",credentialFailure="";final String model,transcriber;final boolean sentenceTranslation;final LabRecord snapshot;final String kind;final Control ctl=new Control();volatile String status="等待处理";volatile int progress;volatile boolean busy=true;Job(Context c,LabRecord r,String kind){snapshot=r.copy();this.kind=kind;model=LabConfig.model(c);transcriber=LabConfig.transcriber(c);sentenceTranslation=LabConfig.prefs(c).getBoolean("sentence_translation",true);if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}}}
     private interface Action {void run(Context context,Job job)throws Exception;}
     static void addListener(Runnable listener){if(listener!=null)LISTENERS.add(listener);}
     static void removeListener(Runnable listener){LISTENERS.remove(listener);}
@@ -40,6 +40,7 @@ final class LabJobs {
     static synchronized String kind(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.kind;}
     static void cancel(LabRecord record){Job j;synchronized(LabJobs.class){j=JOBS.get(record.key());if(j==null||!j.busy)return;j.status="正在取消";}j.ctl.cancel();changed();}
     static void generate(Context context,LabRecord record){start(context,record,"subtitles",(c,j)->{ensureSubtitles(c,j);});}
+    static void retranslateSentences(Context context,LabRecord record){start(context,record,"sentence_translation",(c,j)->{translateSentences(c,j,true);});}
     static void summarize(Context context,LabRecord record,boolean visual){summarize(context,record,visual,false);}
     static void summarize(Context context,LabRecord record,boolean visual,boolean regenerate){start(context,record,visual?"visual":"summary",(c,j)->analyze(c,j,null,visual,regenerate));}
     static void ask(Context context,LabRecord record,String question,boolean visual){
@@ -70,7 +71,10 @@ final class LabJobs {
     private static LabRecord ensureSubtitles(Context c,Job job)throws Exception{
         LabRecord record=current(c,job);
         if(record.asrModel.isEmpty()&&!record.cues.isEmpty())record=LabStore.update(c,record.scope,record.id,r->r.asrModel="segments".equals(r.timing)?"whisper-1":"gpt-transcribe");
-        if(record.bilingualComplete())return record;
+        if(record.bilingualComplete()){
+            if("subtitles".equals(job.kind)&&record.sentenceTranslationPending)return translateSentences(c,job,false);
+            return record;
+        }
         LabOpenAi ai=client(c,job);
         if(!record.transcriptionComplete){
             String configured="gpt-transcribe".equals(job.transcriber)?"gpt-transcribe":"whisper-1";
@@ -82,7 +86,7 @@ final class LabJobs {
             if(!audio.hash.equals(record.mediaHash)){
                 if(!record.mediaHash.isEmpty())engine=configured;
                 final String selectedEngine=engine;
-                record=LabStore.update(c,record.scope,record.id,r->{r.cues.clear();r.transcript="";r.transcriptionComplete=false;r.mediaHash=audio.hash;r.summary="";r.visualSummary="";r.messages.clear();r.durationMs=Math.max(r.durationMs,audio.duration);r.asrModel=selectedEngine;r.timing="whisper-1".equals(selectedEngine)?"segments":"chunks";});
+                record=LabStore.update(c,record.scope,record.id,r->{r.cues.clear();r.sentenceCues.clear();r.sentenceDraft.clear();r.sentenceSourceHash="";r.sentenceDraftSourceHash="";r.sentenceTranslationPending=false;r.transcript="";r.transcriptionComplete=false;r.mediaHash=audio.hash;r.summary="";r.visualSummary="";r.messages.clear();r.durationMs=Math.max(r.durationMs,audio.duration);r.asrModel=selectedEngine;r.timing="whisper-1".equals(selectedEngine)?"segments":"chunks";});
             }
             if("whisper-1".equals(engine)){
                 stage(job,"Whisper 正在识别原始音轨",15);File whole=LabAudio.fullWav(audio,work,job.ctl);
@@ -106,10 +110,53 @@ final class LabJobs {
             if(batch.isEmpty())throw new Failure("字幕状态不完整，请重试");
             int done=0;for(LabCue cue:record.cues)if(!cue.translation.trim().isEmpty())done++;
             stage(job,"正在翻译字幕 "+done+"/"+record.cues.size(),55+done*35/Math.max(1,record.cues.size()));
-            Map<Integer,String> translated=ai.translate(batch);job.ctl.check();
+            Map<Integer,String> translated=ai.translate(batch,record.cues);job.ctl.check();
             record=LabStore.update(c,record.scope,record.id,r->{for(LabCue cue:r.cues){String text=translated.get(cue.id);if(text!=null&&cue.translation.trim().isEmpty())cue.translation=text;}});changed();
         }
-        return record;
+        return job.sentenceTranslation?translateSentences(c,job,false):record;
+    }
+    private static LabRecord translateSentences(Context c,Job job,boolean explicit)throws Exception{
+        LabRecord record=current(c,job);
+        if(record==null||!record.hasSubtitles())throw new Failure("请先生成原文字幕，再按整句翻译");
+        final String source=LabSubtitleReading.fingerprint(record.cues);
+        if(!explicit&&!record.sentenceTranslationPending&&LabSubtitleReading.savedValid(record))return record;
+        List<LabCue> units=LabSubtitleReading.translationUnits(record.cues);
+        if(units.isEmpty())throw new Failure("没有可翻译的完整字幕");
+        for(LabCue cue:units)if(cue.text.length()>16000)throw new Failure("无标点的连续字幕过长，请使用原始分段翻译");
+        boolean resume=record.sentenceTranslationPending&&source.equals(record.sentenceDraftSourceHash)&&LabSubtitleReading.sameUnits(units,record.sentenceDraft);
+        if(!resume){
+            // Preserve a successful prior translation until every new sentence has been translated.
+            if(!explicit&&sameUnits(units,record.cues))for(int i=0;i<units.size();i++)units.get(i).translation=record.cues.get(i).translation;
+            final List<LabCue> draft=units;
+            record=LabStore.update(c,record.scope,record.id,r->{checkTranslationActive(job);checkSource(r,source);r.sentenceDraft=new ArrayList<>();for(LabCue cue:draft)r.sentenceDraft.add(cue.copy());r.sentenceDraftSourceHash=source;r.sentenceTranslationPending=true;});
+        }
+        LabOpenAi ai=null;
+        while(true){
+            List<LabCue> batch=new ArrayList<>();int chars=0,done=0;
+            for(LabCue cue:record.sentenceDraft){
+                if(!cue.translation.trim().isEmpty()){done++;continue;}
+                if(batch.size()>=12||(!batch.isEmpty()&&chars+cue.text.length()>6000))break;
+                batch.add(cue.copy());chars+=cue.text.length();
+            }
+            if(batch.isEmpty())break;
+            stage(job,"正在按整句翻译 "+done+"/"+record.sentenceDraft.size(),60+done*30/Math.max(1,record.sentenceDraft.size()));
+            if(ai==null)ai=client(c,job);
+            Map<Integer,String> translated=ai.translate(batch,record.sentenceDraft);job.ctl.check();
+            record=LabStore.update(c,record.scope,record.id,r->{checkTranslationActive(job);checkSource(r,source);if(!source.equals(r.sentenceDraftSourceHash))throw new IllegalStateException();for(LabCue cue:r.sentenceDraft){String text=translated.get(cue.id);if(text!=null&&cue.translation.trim().isEmpty())cue.translation=text;}});changed();
+        }
+        job.ctl.check();
+        record=LabStore.update(c,record.scope,record.id,r->{
+            checkTranslationActive(job);checkSource(r,source);if(!source.equals(r.sentenceDraftSourceHash)||r.sentenceDraft.isEmpty())throw new IllegalStateException();
+            for(LabCue cue:r.sentenceDraft)if(cue.translation.trim().isEmpty())throw new IllegalStateException();
+            r.sentenceCues=r.sentenceDraft;r.sentenceSourceHash=source;r.sentenceDraft=new ArrayList<>();r.sentenceDraftSourceHash="";r.sentenceTranslationPending=false;
+        });changed();return record;
+    }
+    private static void checkTranslationActive(Job job){if(job.ctl.cancelled||Thread.currentThread().isInterrupted())throw new IllegalStateException("Translation cancelled");}
+    private static void checkSource(LabRecord record,String expected){if(!expected.equals(LabSubtitleReading.fingerprint(record.cues)))throw new IllegalStateException("Subtitle source changed");}
+    private static boolean sameUnits(List<LabCue> left,List<LabCue> right){
+        if(left.size()!=right.size())return false;
+        for(int i=0;i<left.size();i++){LabCue a=left.get(i),b=right.get(i);if(a.startMs!=b.startMs||a.endMs!=b.endMs||!a.text.equals(b.text))return false;}
+        return true;
     }
     private static String transcript(List<LabCue> cues){StringBuilder text=new StringBuilder();for(LabCue cue:cues)if(!cue.text.isEmpty()){if(text.length()>0)text.append('\n');text.append(cue.text);}return text.toString();}
     private static void analyze(Context c,Job job,String question,boolean visual,boolean regenerate)throws Exception{

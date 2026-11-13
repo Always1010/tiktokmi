@@ -19,7 +19,7 @@ class Activity {boolean finished;public void onBackPressed(){finished=true;}}
 class Field {String text="draft";void setText(String v){text=v;}}
 class LabApiSettings {boolean blocked;boolean confirmLeave(Runnable leave){return blocked;}}
 public class LabActivity extends Activity {
- String page="library",recordId="";boolean visual,autoSummary,waitingForSubtitles;int savedPosition;
+ String page="library",recordId="",detailTab="subtitles";boolean visual,autoSummary,waitingForSubtitles,descriptionExpanded;int savedPosition;
  Field question=new Field();LabApiSettings apiEditor;ArrayList<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();
  void build(){}
 ''' + "\n".join(method(source, name) for name in (

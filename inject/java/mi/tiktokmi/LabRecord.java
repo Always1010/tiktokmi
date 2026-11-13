@@ -11,6 +11,9 @@ final class LabRecord {
     String asrModel = "";
     List<String> sources = new ArrayList<>(), tags = new ArrayList<>();
     List<LabCue> cues = new ArrayList<>();
+    List<LabCue> sentenceCues = new ArrayList<>(), sentenceDraft = new ArrayList<>();
+    String sentenceSourceHash = "", sentenceDraftSourceHash = "";
+    boolean sentenceTranslationPending;
     List<Message> messages = new ArrayList<>();
     long durationMs, createdAt, updatedAt;
     boolean favorite, transcriptionComplete;
@@ -53,6 +56,10 @@ final class LabRecord {
         if (sources != null) for (String source : sources) if (source != null) r.sources.add(source);
         if (tags != null) for (String tag : tags) if (tag != null) r.tags.add(tag);
         if (cues != null) for (LabCue cue : cues) if (cue != null) r.cues.add(cue.copy());
+        if (sentenceCues != null) for (LabCue cue : sentenceCues) if (cue != null) r.sentenceCues.add(cue.copy());
+        if (sentenceDraft != null) for (LabCue cue : sentenceDraft) if (cue != null) r.sentenceDraft.add(cue.copy());
+        r.sentenceSourceHash = clean(sentenceSourceHash); r.sentenceDraftSourceHash = clean(sentenceDraftSourceHash);
+        r.sentenceTranslationPending = sentenceTranslationPending;
         if (messages != null) for (Message m : messages) if (m != null) {
             Message copied = new Message(m.role, m.text); copied.at = m.at; r.messages.add(copied);
         }
@@ -71,6 +78,12 @@ final class LabRecord {
         value.put("sources", strings(r.sources)).put("tags", strings(r.tags));
         JSONArray cueArray = new JSONArray(), messageArray = new JSONArray();
         for (LabCue cue : r.cues) cueArray.put(cue.json());
+        JSONArray sentences = new JSONArray(), draft = new JSONArray();
+        for (LabCue cue : r.sentenceCues) sentences.put(cue.json());
+        for (LabCue cue : r.sentenceDraft) draft.put(cue.json());
+        value.put("sentenceCues", sentences).put("sentenceDraft", draft)
+            .put("sentenceSourceHash", r.sentenceSourceHash).put("sentenceDraftSourceHash", r.sentenceDraftSourceHash)
+            .put("sentenceTranslationPending", r.sentenceTranslationPending);
         for (Message m : r.messages)
             messageArray.put(new JSONObject().put("role", m.role).put("text", m.text).put("at", m.at));
         return value.put("cues", cueArray).put("messages", messageArray);
@@ -96,6 +109,11 @@ final class LabRecord {
             if (cue == null) throw new IllegalArgumentException("Invalid subtitle record");
             r.cues.add(LabCue.from(cue));
         }
+        readCues(value.optJSONArray("sentenceCues"), r.sentenceCues);
+        readCues(value.optJSONArray("sentenceDraft"), r.sentenceDraft);
+        r.sentenceSourceHash = value.optString("sentenceSourceHash", "");
+        r.sentenceDraftSourceHash = value.optString("sentenceDraftSourceHash", "");
+        r.sentenceTranslationPending = value.optBoolean("sentenceTranslationPending", false);
         if (messages != null) for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m == null) continue;
@@ -109,6 +127,15 @@ final class LabRecord {
         JSONArray array = new JSONArray();
         for (String value : values) array.put(value);
         return array;
+    }
+
+    private static void readCues(JSONArray values, List<LabCue> target) {
+        if (values == null) return;
+        for (int i = 0; i < values.length(); i++) {
+            JSONObject cue = values.optJSONObject(i);
+            if (cue == null) { target.clear(); return; }
+            target.add(LabCue.from(cue));
+        }
     }
 
     private static void readStrings(JSONArray array, List<String> result) {

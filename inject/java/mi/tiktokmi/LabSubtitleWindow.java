@@ -11,12 +11,17 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.Collections;
+import java.util.List;
 
 /** Activity-owned caption controls; playback observations are supplied by the caller. */
 final class LabSubtitleWindow {
@@ -31,6 +36,11 @@ final class LabSubtitleWindow {
     private ImageButton playback;
     private Drawable playImage, pauseImage;
     private LabRecord record;
+    private LabRecord projectedRecord;
+    private List<LabCue> projectedSource, projectedSaved, displayed = Collections.emptyList();
+    private String projectedHash;
+    private boolean projectedSentence;
+    private long projectedRevision;
     private String sourceKey = "", dismissedKey = "";
     private long position, duration;
     private boolean playing, drawnPlaying, hasPlaybackState, geometryLoaded;
@@ -199,15 +209,24 @@ final class LabSubtitleWindow {
 
     private void showCue() {
         if (record == null) return;
-        int index = LabCue.index(record.cues, position);
+        boolean sentence = LabSubtitleReading.preferred(activity);
+        if (projectedRecord != record || projectedSource != record.cues || projectedSaved != record.sentenceCues
+            || projectedRevision != record.updatedAt || projectedSentence != sentence
+            || !same(projectedHash, record.sentenceSourceHash)) {
+            displayed = LabSubtitleReading.display(record, sentence);
+            projectedRecord = record; projectedSource = record.cues; projectedSaved = record.sentenceCues;
+            projectedRevision = record.updatedAt; projectedSentence = sentence; projectedHash = record.sentenceSourceHash;
+        }
+        int index = LabSubtitleReading.activeIndex(displayed, position, playing,
+            preferences.getBoolean("subtitle_hold_gaps", true));
         String translated = "", source = "", state;
         if (index >= 0) {
-            LabCue cue = record.cues.get(index);
+            LabCue cue = displayed.get(index);
             translated = cue.translation == null ? "" : cue.translation;
             source = cue.text == null ? "" : cue.text;
             if (translated.trim().isEmpty()) translated = "本段中文翻译待生成";
             state = playing ? "播放中" : "已暂停";
-        } else if (record.cues == null || record.cues.isEmpty()) {
+        } else if (displayed == null || displayed.isEmpty()) {
             translated = "生成双语字幕后将在这里显示";
             source = "";
             state = record.error == null || record.error.isEmpty() ? "打开字幕资料以生成或重试" : "字幕尚未完成，请打开资料查看";
@@ -225,6 +244,21 @@ final class LabSubtitleWindow {
     private void settings() {
         LinearLayout body = LabUi.column(activity);
         body.setPadding(dp(22), dp(12), dp(22), dp(8));
+        RadioGroup segmentation = new RadioGroup(activity);
+        RadioButton sentence = new RadioButton(activity), original = new RadioButton(activity);
+        sentence.setId(View.generateViewId()); original.setId(View.generateViewId());
+        sentence.setText("优先完整句"); original.setText("原始分段");
+        sentence.setTextColor(LabUi.ink(activity)); original.setTextColor(LabUi.ink(activity));
+        segmentation.addView(sentence); segmentation.addView(original);
+        segmentation.check(LabSubtitleReading.preferred(activity) ? sentence.getId() : original.getId());
+        body.addView(segmentation);
+        TextView timing = LabUi.text(activity, "句内切分时间为估算，原始分段时间保留", 12, LabUi.ink(activity));
+        body.addView(timing);
+        CheckBox holdGaps = new CheckBox(activity);
+        holdGaps.setText("间隔保留上一句"); holdGaps.setTextColor(LabUi.ink(activity));
+        holdGaps.setChecked(preferences.getBoolean("subtitle_hold_gaps", true));
+        body.addView(holdGaps);
+        body.addView(LabUi.text(activity, "保留到下一句出现；关闭后仍会保留短间隔和暂停时的字幕", 12, LabUi.ink(activity)));
         int initialFont = clamp(preferences.getInt("subtitle_font", 18), 12, 30);
         int initialOpacity = clamp(preferences.getInt("subtitle_opacity", 85), 35, 100);
         TextView fontLabel = LabUi.text(activity, "字号  " + initialFont, 14, LabUi.INK);
@@ -240,8 +274,10 @@ final class LabSubtitleWindow {
         android.app.AlertDialog dialog = LabUi.dialog(activity, "字幕显示")
             .setView(body).setNegativeButton("取消", null).setPositiveButton("保存", (d, which) -> {
                 preferences.edit().putInt("subtitle_font", fontBar.getProgress() + 12)
-                    .putInt("subtitle_opacity", opacityBar.getProgress() + 35).apply();
-                style();
+                    .putInt("subtitle_opacity", opacityBar.getProgress() + 35)
+                    .putBoolean("subtitle_hold_gaps", holdGaps.isChecked())
+                    .putString("subtitle_segmentation", segmentation.getCheckedRadioButtonId() == original.getId() ? "original" : "sentence").apply();
+                style(); showCue();
             }).create();
         dialog.show();
     }
@@ -368,6 +404,8 @@ final class LabSubtitleWindow {
     private static void text(TextView view, String value) {
         if (!value.contentEquals(view.getText())) view.setText(value);
     }
+
+    private static boolean same(String first, String second) { return first == null ? second == null : first.equals(second); }
 
     private int dp(float value) { return LabUi.dp(activity, value); }
     private static int clamp(int value, int minimum, int maximum) { return Math.max(minimum, Math.min(maximum, value)); }

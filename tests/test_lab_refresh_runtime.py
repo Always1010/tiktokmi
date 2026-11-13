@@ -29,7 +29,7 @@ public class LabActivity extends Context{
  Text summaryHint=new Text();static class Text{String value;void setText(String s){value=s;}}
  Object label(String s){return s;}void paintTags(){}void paintCards(){paints++;}void paintRecord(){paints++;if(page.equals("ai"))paintSummary();}
  void renderVideo(File f){playerFile=f;}void fail(String s){LabUi.notice(this,s);}
- void renderAnswer(String s){answer=s;}void runAi(Runnable action){apiChecks++;action.run();}void showRecordDialog(LabUi.Dialog dialog){LabUi.open=dialog;}
+ void retranslate(){}void renderAnswer(String s){answer=s;}void runAi(Runnable action){apiChecks++;action.run();}void showRecordDialog(LabUi.Dialog dialog){LabUi.open=dialog;}
  void build(){generation++;loading=false;reloadPending=false;record=null;if(page.equals("library"))loadLibrary();else loadRecord(true);}
  static class Box{void removeAllViews(){}void addView(Object v){}}
 ''' + methods + r'''
@@ -68,7 +68,7 @@ public class LabActivity extends Context{
         sources = {
             "mi/tiktokmi/LabActivity.java": activity,
             "android/content/Context.java": 'package android.content;public class Context{public Context getApplicationContext(){return this;}}',
-            "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="one",id="video",error="",summary="",visualSummary="";LabRecord copy(){return this;}boolean bilingualComplete(){return true;}}',
+            "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="one",id="video",error="",summary="",visualSummary="";boolean sentenceTranslationPending;LabRecord copy(){return this;}boolean bilingualComplete(){return true;}}',
             "mi/tiktokmi/LabStore.java": '''package mi.tiktokmi;import java.util.*;import java.io.*;import android.content.*;class LabStore{
  static boolean missing,fail;static int writes;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static void update(Context c,String owner,String id,Editor e){writes++;}
  static List<LabRecord> list(Context c,String owner){if(fail)throw new IllegalStateException();return new ArrayList<>();}

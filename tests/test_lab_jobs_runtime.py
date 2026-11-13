@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''package mi.tiktokmi;
 import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
 public class Test {
- static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="",expectedCredential="test-key",requestedAuthorization="";
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="",expectedCredential="test-key",requestedAuthorization="";static boolean sentenceMode,failSentenceSecond,cancelSentence,changeSentenceSource;static int sentenceCalls;
  static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
  static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
  static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
@@ -44,7 +44,21 @@ public class Test {
     code=200;result=new JSONObject().put("text",speechChunks==1?"hello":"world").toString();return code;
    }
    JSONObject request=new JSONObject(posted.toString("UTF-8"));check(Boolean.FALSE.equals(request.get("store")),"responses must disable storage");
-   if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
+   if(request.optJSONObject("text")!=null&&sentenceMode){
+    translation++;sentenceCalls++;
+    JSONObject payload=new JSONObject(request.getJSONArray("input").getJSONObject(0).getString("content"));
+    JSONArray entries=payload.getJSONArray("entries"),neighbor=payload.getJSONArray("context");
+    check(request.getString("instructions").contains("neighboring context"),"translation explicitly uses sentence context");
+    if(failSentenceSecond&&sentenceCalls==2){check(neighbor.length()>0,"batch edges include neighboring sentence context");code=503;result="{}";return code;}
+    if(cancelSentence){cancelSentence=false;LabJobs.cancel(LabStore.get(context,"account",activeId));}
+    if(changeSentenceSource){changeSentenceSource=false;LabStore.update(context,"account",activeId,v->v.cues.get(0).text="Changed source.");}
+    JSONArray translated=new JSONArray();for(int i=0;i<entries.length();i++){
+     JSONObject entry=entries.getJSONObject(i);String original=entry.getString("text");
+     translated.put(new JSONObject().put("id",entry.optInt("id",-1)).put("translation",original.contains("There's one for rescuing")?"有一种无人机用于营救溺水的人。":"自然译文"+entry.optInt("id",-1)));
+    }
+    result=output(new JSONObject().put("cues",translated).toString()).toString();
+   }
+   else if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
    else{analysis++;requestedModel=request.getString("model");check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
    code=200;return code;
   }catch(Exception e){throw new IOException(e);}}
@@ -126,7 +140,32 @@ public class Test {
   check(requestedModel.equals("original-model")&&requestedAuthorization.equals("Bearer original-credential")&&LabJobs.status(snap).equals("已完成"),"queued job keeps credential and model chosen at submission");
   expectedCredential="new-credential";LabJobs.ask(context,snap,"later snapshot",false);done(snap);
   check(requestedModel.equals("new-model")&&requestedAuthorization.equals("Bearer new-credential"),"later task uses newly selected configuration");
-  LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");cancellationDuringAttach();
+  LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");
+
+  sentenceMode=true;LabConfig.sentence=true;sentenceCalls=0;
+  LabRecord sentence=video("sentence-new");
+  LabStore.update(context,sentence.scope,sentence.id,v->{v.transcriptionComplete=true;v.cues.add(new LabCue(0,0,2000,"There's one for",""));v.cues.add(new LabCue(1,2000,4000,"rescuing people when they're drowning.",""));});
+  LabJobs.generate(context,sentence);done(sentence);
+  LabRecord natural=LabStore.get(context,sentence.scope,sentence.id);
+  check(natural.bilingualComplete()&&natural.cues.size()==2&&natural.sentenceCues.size()==1&&natural.sentenceCues.get(0).translation.equals("有一种无人机用于营救溺水的人。"),"new subtitle jobs save raw and complete natural sentence tracks");
+  check(natural.sentenceCues.get(0).sourceIds.equals(Arrays.asList(0,1))&&!natural.sentenceTranslationPending,"saved sentence maps its source fragments");
+  int completedCalls=translation;LabJobs.generate(context,sentence);done(sentence);check(translation==completedCalls,"completed subtitles never automatically retranslate");
+  LabRecord many=video("sentence-existing");
+  LabStore.update(context,many.scope,many.id,v->{v.transcriptionComplete=true;v.summary="keep summary";for(int i=0;i<14;i++)v.cues.add(new LabCue(i,i*2000,i*2000+1900,"Sentence "+i+".","旧译文"+i));v.sentenceCues=LabSubtitleReading.project(v.cues);v.sentenceSourceHash=LabSubtitleReading.fingerprint(v.cues);});
+  LabRecord previous=LabStore.get(context,many.scope,many.id);String old=previous.sentenceCues.get(0).translation;
+  sentenceCalls=0;failSentenceSecond=true;LabJobs.retranslateSentences(context,many);done(many);
+  LabRecord failed=LabStore.get(context,many.scope,many.id);
+  check(failed.sentenceTranslationPending&&failed.sentenceDraft.get(0).translation.equals("自然译文1")&&failed.sentenceCues.get(0).translation.equals(old)&&failed.summary.equals("keep summary"),"failed second batch retains prior readable track and saves checkpoint");
+  failSentenceSecond=false;int beforeResume=sentenceCalls;LabConfig.sentence=false;LabJobs.retranslateSentences(context,many);done(many);
+  LabRecord resumed=LabStore.get(context,many.scope,many.id);
+  check(sentenceCalls==beforeResume+1&&!resumed.sentenceTranslationPending&&resumed.sentenceDraft.isEmpty()&&resumed.sentenceCues.get(13).translation.equals("自然译文14")&&resumed.cues.get(0).translation.equals("旧译文0")&&resumed.summary.equals("keep summary"),"retry resumes missing sentences with preference off and preserves raw/summary");
+  cancelSentence=true;LabJobs.retranslateSentences(context,many);done(many);LabRecord cancelled=LabStore.get(context,many.scope,many.id);
+  check(cancelled.sentenceTranslationPending&&cancelled.sentenceCues.get(0).translation.equals("自然译文1")&&!cancelled.error.isEmpty(),"cancelled retranslation preserves saved track");
+  changeSentenceSource=true;LabJobs.retranslateSentences(context,many);done(many);LabRecord changedSentence=LabStore.get(context,many.scope,many.id);
+  check(changedSentence.cues.get(0).text.equals("Changed source.")&&!changedSentence.error.isEmpty()&&!changedSentence.sentenceSourceHash.equals(LabSubtitleReading.fingerprint(changedSentence.cues)),"late translation cannot attach to changed source");
+  sentenceMode=false;LabConfig.sentence=false;
+
+  cancellationDuringAttach();
  }
 }'''
 
@@ -143,7 +182,9 @@ class LabJobsRuntimeTest(unittest.TestCase):
             "android/content/Context.java": """package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public Context getApplicationContext(){return this;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}""",
             "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
             "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper l){}public void post(Runnable r){r.run();}}",
-            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\",secret=\"test-key\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return secret;}static String model(android.content.Context c){return answerModel;}}",
+            "android/content/SharedPreferences.java": "package android.content;public class SharedPreferences{public boolean getBoolean(String k,boolean d){return mi.tiktokmi.TestConfig.sentence();}public String getString(String k,String d){return d;}}",
+            "mi/tiktokmi/TestConfig.java": "package mi.tiktokmi;public class TestConfig{public static boolean sentence(){return LabConfig.sentence;}}",
+            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean sentence=false;static android.content.SharedPreferences prefs(android.content.Context c){return new android.content.SharedPreferences();}static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\",secret=\"test-key\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return secret;}static String model(android.content.Context c){return answerModel;}}",
             "mi/tiktokmi/LabAudio.java": """package mi.tiktokmi;import java.io.*;import java.util.*;import org.json.*;class LabAudio{
              static class Chunk{int id;long startMs,endMs;File file;Chunk(int id,File f){this.id=id;startMs=750+id*10000;endMs=startMs+10000;file=f;}}
              static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}
@@ -155,7 +196,7 @@ class LabJobsRuntimeTest(unittest.TestCase):
             }""",
             "mi/tiktokmi/Test.java": HARNESS,
         }
-        for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi"):
+        for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi", "LabSubtitleReading"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
