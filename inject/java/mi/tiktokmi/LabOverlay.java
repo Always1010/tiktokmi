@@ -35,7 +35,8 @@ final class LabOverlay {
     private String selectedKey = "";
     private LabRecord record;
     private long revision;
-    private boolean loading, reload, dragging;
+    private boolean loading, reload, dragging, offline;
+    private String menuState = "";
 
     private LabOverlay(Activity a, ViewGroup decor) {
         activity=a; host=new FrameLayout(a); host.setClipChildren(false);
@@ -75,7 +76,7 @@ final class LabOverlay {
         CAPTIONS.clear();
         LabSummaryWindow.accountChanged();
         if(current==null)return;
-        current.revision++;current.selectedKey="";current.record=null;
+        current.revision++;current.selectedKey="";current.record=null;current.offline=false;
         current.closeMenu();current.subtitles.hide();current.update();
     }
     static void playbackChanged() {
@@ -94,7 +95,7 @@ final class LabOverlay {
         String key=LabPlayback.scope()+":"+LabPlayback.id();
         CAPTIONS.select(key);
         if(!key.equals(selectedKey)){
-            revision++;selectedKey=key;record=null;closeMenu();LabSummaryWindow.dismiss(activity);subtitles.hide();subtitles.restore();load();
+            revision++;selectedKey=key;record=null;offline=false;closeMenu();LabSummaryWindow.dismiss(activity);subtitles.hide();subtitles.restore();load();
         }
         else if(reload&&!loading)load();
         renderSubtitles();
@@ -116,13 +117,13 @@ final class LabOverlay {
         loading=true;reload=false;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();
         LabRecord fresh=LabPlayback.snapshot();
         if(!Lab.enqueue(()->{
-            LabRecord loaded=null;
-            try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh);}catch(Exception ignored){}
-            LabRecord result=loaded;
+            LabRecord loaded=null;boolean savedVideo=false;
+            try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh);if(loaded!=null)savedVideo=LabStore.offline(app,loaded);}catch(Exception ignored){}
+            LabRecord result=loaded;boolean resultOffline=savedVideo;
             Lab.MAIN.post(()->{
                 loading=false;
                 if(current!=this)return;
-                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;renderSubtitles();refreshMenuState();}
+                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;offline=resultOffline;renderSubtitles();refreshMenuState();}
                 if(reload||token!=revision){reload=false;load();}
             });
         })){loading=false;reload=true;}
@@ -131,9 +132,17 @@ final class LabOverlay {
     private void closeMenu() { Dialog open=menu;menu=null;screenshotOption=null;removeBlurListener();if(open!=null)open.dismiss();bubble.setContentDescription("打开 Mi 实验室"); }
     private void refreshMenuState() {
         if(menu==null||screenshotOption==null)return;
+        if(!menuState.equals(menuState())){rebuildMenu();return;}
         boolean busy=record!=null&&LabJobs.busy(record);
         screenshotOption.setEnabled(!busy);
         screenshotOption.setText(busy?"附带视频截图（当前任务选项已固定）":"附带视频截图");
+    }
+    private boolean hasSummary() {
+        return record!=null&&(!record.summary.trim().isEmpty()||!record.visualSummary.trim().isEmpty());
+    }
+    private String menuState() {
+        return (record!=null&&record.favorite)+":"+offline+":"+hasSummary()+":"
+                +(record!=null&&record.bilingualComplete())+":"+(record!=null&&record.hasSubtitles())+":"+subtitles.isVisible();
     }
     private void rebuildMenu() {
         if(activity.isFinishing()||activity.isDestroyed()||host.getWidth()==0)return;
@@ -142,14 +151,14 @@ final class LabOverlay {
         String captions=record!=null&&record.bilingualComplete()?(subtitles.isVisible()?"隐藏字幕":"显示字幕"):
                 record!=null&&record.hasSubtitles()?"继续生成字幕":"生成双语字幕";
         tile(icons,labels,actions,"captions",captions,this::captions);
-        tile(icons,labels,actions,"article","AI 总结",()->{
+        tile(icons,labels,actions,"article",hasSummary()?"已有 AI 总结":"AI 总结",()->{
             final boolean visual=LabConfig.prefs(activity).getBoolean(LabSummaryWindow.SCREENSHOTS,false);
             closeMenu();Lab.current(activity,r->{
                 if(current==this&&r.key().equals(selectedKey))LabSummaryWindow.showForPlayback(activity,r,visual);
             });
         });
-        tile(icons,labels,actions,"star",record!=null&&record.favorite?"取消收藏":"加入收藏",this::favorite);
-        tile(icons,labels,actions,"download","离线保存",()->{closeMenu();Lab.current(activity,r->{LabJobs.download(activity,r);LabUi.notice(activity,"已加入下载任务");load();});});
+        tile(icons,labels,actions,record!=null&&record.favorite?"star":"star_outline",record!=null&&record.favorite?"取消收藏":"加入收藏",this::favorite);
+        tile(icons,labels,actions,"download",offline?"已离线保存":"离线保存",()->{closeMenu();Lab.current(activity,r->{LabJobs.download(activity,r);LabUi.notice(activity,"已加入下载任务");load();});});
         tile(icons,labels,actions,"folder","我的资料库",()->{closeMenu();Lab.open(activity,"library",null);});
         tile(icons,labels,actions,"tune","实验设置",()->{closeMenu();Lab.open(activity,"settings",null);});
         LabMenuAppearance appearance=LabMenuAppearance.read(activity);
@@ -159,7 +168,13 @@ final class LabOverlay {
         screenshots.setChecked(LabConfig.prefs(activity).getBoolean(LabSummaryWindow.SCREENSHOTS,false));
         screenshots.setEnabled(!busy);
         screenshots.setOnCheckedChangeListener((button,checked)->LabConfig.prefs(activity).edit().putBoolean(LabSummaryWindow.SCREENSHOTS,checked).apply());
-        View grid=LabMenuView.create(activity,appearance,icons.toArray(new String[0]),labels.toArray(new String[0]),actions.toArray(new Runnable[0]),screenshots);
+        int ink=appearance.inkColor();
+        boolean light=ink==LabUi.INK;
+        int[] colors={ink,hasSummary()?(light?0xFF7151B8:0xFFBCA4EF):ink,
+                record!=null&&record.favorite?(light?0xFFA66B00:0xFFFFCE63):ink,
+                offline?(light?0xFF2468B4:0xFF82BAFF):ink,ink,ink};
+        menuState=menuState();
+        View grid=LabMenuView.create(activity,appearance,icons.toArray(new String[0]),labels.toArray(new String[0]),actions.toArray(new Runnable[0]),screenshots,colors);
         android.graphics.Rect visible=new android.graphics.Rect();host.getWindowVisibleDisplayFrame(visible);
         int inset=LabUi.dp(activity,8),width=Math.max(1,Math.min(LabMenuView.preferredWidth(activity,appearance),visible.width()-2*inset));
         grid.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));

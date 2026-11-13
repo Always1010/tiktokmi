@@ -76,7 +76,9 @@ public final class LabPlayback {
         if(view==null||activity==null||view.getRootView()!=activity.getWindow().getDecorView()||!onScreen(view))return;
         android.graphics.Rect frame=new android.graphics.Rect(),bounds=new android.graphics.Rect();
         view.getWindowVisibleDisplayFrame(frame);
-        if(!view.getGlobalVisibleRect(bounds)||!bounds.contains(frame.centerX(),frame.centerY()))return;
+        if(!view.getGlobalVisibleRect(bounds))return;
+        int[] rootOnScreen=new int[2]; view.getRootView().getLocationOnScreen(rootOnScreen);
+        if(!bounds.contains(frame.centerX()-rootOnScreen[0],frame.centerY()-rootOnScreen[1]))return;
         VideoActions.selected(view,post);
     }
     private static View playerView(Object owner) {

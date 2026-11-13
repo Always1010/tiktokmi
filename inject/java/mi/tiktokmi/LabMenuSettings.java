@@ -232,11 +232,15 @@ final class LabMenuSettings {
             }
             caption.setText(supported ? "实时预览 · 缩略显示" : "实时预览 · 背景模糊暂不可用");
             shade.setAlpha(next.effectiveDimPercent(supported) / 100f);
-            String[] icons = {"captions", "article", "star", "download", "folder", "tune", "palette", "visibility_off"};
-            String[] labels = {"生成字幕", "AI 解读", "加入收藏", "离线保存", "我的资料库", "实验设置", "菜单外观", "隐藏浮球"};
+            String[] icons = {"captions", "article", "star_outline", "download", "folder", "tune"};
+            String[] labels = {"生成双语字幕", "AI 总结", "加入收藏", "离线保存", "我的资料库", "实验设置"};
             Runnable[] actions = new Runnable[labels.length];
             for (int i = 0; i < actions.length; i++) actions[i] = () -> {};
-            View menu = LabMenuView.create(getContext(), next, icons, labels, actions);
+            android.widget.CheckBox screenshots = new android.widget.CheckBox(getContext());
+            screenshots.setText("附带视频截图");
+            screenshots.setChecked(LabConfig.prefs(getContext()).getBoolean(LabSummaryWindow.SCREENSHOTS, false));
+            screenshots.setClickable(false); screenshots.setFocusable(false);
+            View menu = LabMenuView.create(getContext(), next, icons, labels, actions, screenshots);
             menuScroll.removeAllViews(); menuScroll.addView(new PreviewScale(getContext(), menu)); positionMenu();
         }
         private void positionMenu() {

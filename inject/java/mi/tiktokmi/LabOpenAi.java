@@ -13,6 +13,7 @@ final class LabOpenAi {
     private final String key;
     private final LabAiConfig.Snapshot config;
     private JSONObject report=new JSONObject();
+    private final List<JSONObject> reports=new ArrayList<>();
     private final LabJobs.Control control;
     LabOpenAi(String key,String model,LabJobs.Control ctl)throws LabJobs.Failure{this(key,LabAiConfig.defaults(model),ctl);}
     LabOpenAi(String key,LabAiConfig.Snapshot snapshot,LabJobs.Control ctl)throws LabJobs.Failure{
@@ -21,16 +22,26 @@ final class LabOpenAi {
         this.key=key.trim();control=ctl;
     }
     JSONObject lastReport(){try{return new JSONObject(report.toString());}catch(Exception e){return new JSONObject();}}
+    List<String> drainReports(){
+        List<String> result=new ArrayList<>();
+        for(JSONObject value:reports)result.add(value.toString());
+        reports.clear();return result;
+    }
     private HttpsURLConnection connection(String path,String type)throws Exception{
         control.check();HttpsURLConnection c=(HttpsURLConnection)new URL("https://api.openai.com/v1/"+path).openConnection();
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(20000);c.setReadTimeout(90000);c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type",type);c.setRequestProperty("Accept","application/json");control.attach(c);return c;
     }
     String transcribe(File file)throws Exception{
-        JSONObject response=uploadAudio(file,"gpt-transcribe",false);String text=response.optString("text","").trim();
-        if(text.length()>16000)throw new LabJobs.Failure("原文分块超过长度限制");return text;
+        JSONObject previous=report;
+        try{
+            JSONObject response=uploadAudio(file,"gpt-transcribe",false);String text=response.optString("text","").trim();
+            if(text.length()>16000)throw new LabJobs.Failure("原文分块超过长度限制");return text;
+        }catch(Exception invalid){if(report!=previous)failReport(invalid);throw invalid;}
     }
     List<LabCue> transcribeWhisper(File file,long offsetMs,double extentMs)throws Exception{
-        return parseSegments(uploadAudio(file,"whisper-1",true),offsetMs,extentMs);
+        JSONObject previous=report;
+        try{return parseSegments(uploadAudio(file,"whisper-1",true),offsetMs,extentMs);}
+        catch(Exception invalid){if(report!=previous)failReport(invalid);throw invalid;}
     }
     private JSONObject uploadAudio(File file,String transcriber,boolean timestamps)throws Exception{
         if(file.length()<46||file.length()>24*1024*1024)throw new LabJobs.Failure("音频大小无效");
@@ -40,12 +51,17 @@ final class LabOpenAi {
         StringBuilder head=new StringBuilder();for(Map.Entry<String,String> field:fields.entrySet())head.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"").append(field.getKey()).append("\"\r\n\r\n").append(field.getValue()).append("\r\n");
         head.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
         byte[] prefix=head.toString().getBytes(StandardCharsets.UTF_8),suffix=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
-        HttpsURLConnection c=connection("audio/transcriptions","multipart/form-data; boundary="+boundary);
+        final long started=System.nanoTime();
+        report=new JSONObject().put("purpose","transcription").put("model",transcriber).put("at",System.currentTimeMillis())
+            .put("status","starting").put("audioBytes",file.length()).put("requestId","");
+        reports.add(report);HttpsURLConnection c=null;
         try{
+            c=connection("audio/transcriptions","multipart/form-data; boundary="+boundary);report.put("status","requesting");
             if(timestamps)c.setReadTimeout(180000);c.setFixedLengthStreamingMode(prefix.length+file.length()+suffix.length);
             try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(file)){out.write(prefix);byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1){control.check();out.write(b,0,n);}out.write(suffix);}
-            return read(c);
-        }finally{control.detach(c);c.disconnect();}
+            JSONObject result=read(c);report.put("status","completed");return result;
+        }catch(Exception e){failReport(e);throw e;}
+        finally{report.put("elapsedMs",Math.max(0,(System.nanoTime()-started)/1000000));if(c!=null){control.detach(c);c.disconnect();}}
     }
     static List<LabCue> parseSegments(JSONObject response,long offsetMs,double extentMs)throws Exception{
         if(offsetMs<0||Double.isNaN(extentMs)||Double.isInfinite(extentMs)||extentMs<=0||extentMs>Long.MAX_VALUE-offsetMs)throw new LabJobs.Failure("原始音频时间范围无效");
@@ -135,6 +151,7 @@ final class LabOpenAi {
     private String response(JSONObject request,String purpose,int subtitleCount)throws Exception{
         final long started=System.nanoTime();
         report=new JSONObject().put("purpose",purpose).put("model",request.getString("model")).put("configFingerprint",config.fingerprint()).put("at",System.currentTimeMillis()).put("status","starting").put("config",config.json()).put("requestId","");
+        reports.add(report);
         JSONArray inputs=request.getJSONArray("input");int imageCount=0,inputTextCharacters=0;
         for(int i=0;i<inputs.length();i++){
             JSONObject message=inputs.getJSONObject(i);Object content=message.opt("content");
@@ -154,6 +171,11 @@ final class LabOpenAi {
         }catch(Exception e){String status=report.optString("status","");if("starting".equals(status)||"requesting".equals(status)||"completed".equals(status))report.put("status",control.cancelled?"cancelled":e instanceof LabJobs.Failure?"failed":e instanceof java.io.IOException?"network_error":"failed");throw e;}
         finally{report.put("elapsedMs",Math.max(0,(System.nanoTime()-started)/1000000));if(c!=null){control.detach(c);c.disconnect();}}
     }
+    private void failReport(Exception error)throws Exception{
+        String status=report.optString("status","");
+        if("starting".equals(status)||"requesting".equals(status)||"completed".equals(status))
+            report.put("status",control.cancelled?"cancelled":error instanceof LabJobs.Failure?"failed":error instanceof IOException?"network_error":"failed");
+    }
     private static JSONObject safeUsage(JSONObject source)throws Exception{
         JSONObject result=new JSONObject();for(String key:new String[]{"input_tokens","output_tokens","total_tokens"}){Object v=source.opt(key);if(v instanceof Number&&((Number)v).longValue()>=0)result.put(key,((Number)v).longValue());}
         for(String name:new String[]{"input_tokens_details","output_tokens_details"}){JSONObject nested=source.optJSONObject(name);if(nested==null)continue;JSONObject copy=new JSONObject();for(String key:new String[]{"cached_tokens","reasoning_tokens"}){Object v=nested.opt(key);if(v instanceof Number&&((Number)v).longValue()>=0)copy.put(key,((Number)v).longValue());}result.put(name,copy);}return result;
@@ -171,14 +193,12 @@ final class LabOpenAi {
     }
     private JSONObject read(HttpsURLConnection c)throws Exception{
         control.check();int code=c.getResponseCode();boolean success=code>=200&&code<300;
-        if(c.getURL().getPath().endsWith("/responses"))report.put("requestId",safeField(c.getHeaderField("x-request-id")));
+        report.put("requestId",safeField(c.getHeaderField("x-request-id")));
         if(!success){
-            if(c.getURL().getPath().endsWith("/responses")){
-                report.put("status","http_error").put("httpStatus",code);
-                try(InputStream stream=c.getErrorStream()){
-                    if(stream!=null){JSONObject error=readJson(stream).optJSONObject("error");if(error!=null){report.put("errorCode",safeField(error.optString("code","")));report.put("errorParam",safeField(error.optString("param","")));}}
-                }catch(Exception ignored){}
-            }
+            report.put("status","http_error").put("httpStatus",code);
+            try(InputStream stream=c.getErrorStream()){
+                if(stream!=null){JSONObject error=readJson(stream).optJSONObject("error");if(error!=null){report.put("errorCode",safeField(error.optString("code","")));report.put("errorParam",safeField(error.optString("param","")));}}
+            }catch(Exception ignored){}
             if(code==401||code==403)throw new LabJobs.Failure("OpenAI 密钥无效或没有此模型的访问权限");
             if(code==429)throw new LabJobs.Failure("OpenAI 额度不足或请求频繁，请稍后手动重试");
             if(code==400||code==404)throw new LabJobs.Failure("OpenAI 请求参数或模型能力不兼容，请检查模型、推理与采样参数；不会自动删参重试");

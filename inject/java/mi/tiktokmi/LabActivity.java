@@ -624,14 +624,21 @@ public final class LabActivity extends Activity {
         } catch (Exception unavailable) { return " · 生成配置暂不可读"; }
     }
     private void showAiDetails() {
-        if (!owns(record)) return;
-        final LabRecord selected = record.copy(); final boolean selectedVisual = visual;
-        final String draftQuestion = question == null ? "" : question.getText().toString().trim();
+        showAiDetails(record);
+    }
+    private void showAiDetails(LabRecord candidate) {
+        if (!owns(candidate)) return;
+        final LabRecord selected = candidate.copy();
+        final boolean current = record != null && record.id.equals(selected.id);
+        final boolean selectedVisual = current ? visual : selected.summary.isEmpty() && !selected.visualSummary.isEmpty();
+        final String draftQuestion = !current || question == null ? "" : question.getText().toString().trim();
+        final int ticket = generation; final String owner = scope;
         showRecordDialog(LabUi.dialog(this, "生成配置与记录").setItems(
-            new String[]{"总结请求预览（不发送）", "追问请求预览（不发送）", "这份总结的生成记录", "最近一次请求记录"}, (dialog, which) -> {
-                if (!owns(selected) || !selected.id.equals(recordId)) return;
+            new String[]{"总结请求预览（不发送）", "追问请求预览（不发送）", "这份总结的生成记录", "最近一次请求记录", "全部请求记录", "总结历史版本"}, (dialog, which) -> {
+                if (!active(ticket, owner) || !owns(selected)) return;
+                if (which >= 4) { showAiHistory(selected, which == 5, 0); return; }
                 if (which == 1 && draftQuestion.isEmpty()) { LabUi.notice(this, "请先在追问输入框填写问题，再查看预览"); return; }
-                final int ticket = generation; final String owner = scope;
+                final Object origin = recordDialog;
                 if (!Lab.enqueue(() -> {
                     String value;
                     try {
@@ -649,13 +656,56 @@ public final class LabActivity extends Activity {
                     } catch (Exception failed) { value = "无法读取配置或构造预览，请检查已保存的模型参数。"; }
                     final String result = value;
                     Lab.MAIN.post(() -> {
-                        if (!active(ticket, owner) || record == null || !selected.id.equals(recordId)) return;
+                        if (!active(ticket, owner) || !owns(selected) || recordDialog != origin) return;
                         ScrollView scroll = new ScrollView(this);
                         TextView text = LabUi.text(this, result, 13, LabUi.INK); text.setTextIsSelectable(true); text.setPadding(dp(20), dp(14), dp(20), dp(20)); scroll.addView(text);
                         showRecordDialog(LabUi.dialog(this, which < 2 ? "请求预览" : "生成记录").setView(scroll).setPositiveButton("关闭", null));
                     });
                 })) LabUi.notice(this, "后台任务较多，请稍后重试");
             }).setNegativeButton("取消", null));
+    }
+    private void showAiHistory(LabRecord selected, boolean summaries, int offset) {
+        if (!owns(selected)) return;
+        final int ticket = generation; final String owner = scope;
+        final Object origin = recordDialog;
+        if (!Lab.enqueue(() -> {
+            LabRecord loaded = null;
+            try { if (owner.equals(LabPlayback.scope())) loaded = LabStore.get(getApplicationContext(), owner, selected.id); }
+            catch (Exception ignored) { }
+            final LabRecord history = loaded;
+            Lab.MAIN.post(() -> {
+                if (!active(ticket, owner) || !owns(selected) || recordDialog != origin) return;
+                if (history == null) { LabUi.notice(this, "资料已删除或暂时无法读取"); return; }
+                int count = summaries ? history.summaries.size() : history.generations.size();
+                if (count == 0) { LabUi.notice(this, "暂无历史记录，之后生成的记录会完整保留"); return; }
+                final int first = Math.min(Math.max(0, offset), (count - 1) / 20 * 20);
+                int visible = Math.min(20, count - first);
+                String[] labels = new String[visible];
+                for (int i = 0; i < visible; i++) {
+                    int index = count - first - i - 1;
+                    long at = summaries ? history.summaries.get(index).at : history.generations.get(index).at;
+                    String kind = summaries ? "visual".equals(history.summaries.get(index).kind) ? "画面总结" : "字幕总结" : "请求记录";
+                    labels[i] = (index + 1) + " · " + kind + "\n" + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(at));
+                }
+                String title = (summaries ? "总结历史版本" : "全部请求记录") + " · " + (first + 1) + "–" + (first + visible) + " / " + count;
+                android.app.AlertDialog.Builder builder = LabUi.dialog(this, title).setItems(labels, (dialog, which) -> {
+                    if (!active(ticket, owner) || !owns(history)) return;
+                    int index = count - first - which - 1;
+                    String raw = summaries ? history.summaries.get(index).generation : history.generations.get(index).report;
+                    String value = summaries ? history.summaries.get(index).text : "";
+                    try { if (!raw.isEmpty()) value += (value.isEmpty() ? "" : "\n\n生成记录\n") + new org.json.JSONObject(raw).toString(2); }
+                    catch (Exception ignored) { value += "\n生成配置暂不可读"; }
+                    ScrollView scroll = new ScrollView(this);
+                    TextView text = LabUi.text(this, value, 13, LabUi.INK); text.setTextIsSelectable(true); text.setPadding(dp(20), dp(14), dp(20), dp(20)); scroll.addView(text);
+                    showRecordDialog(LabUi.dialog(this, summaries ? "历史总结" : "请求记录").setView(scroll)
+                        .setNegativeButton("返回记录列表", (d, w) -> { if (active(ticket, owner)) showAiHistory(history, summaries, first); })
+                        .setPositiveButton("关闭", null));
+                }).setNegativeButton("关闭", null);
+                if (first > 0) builder.setNeutralButton("较新记录", (d, w) -> { if (active(ticket, owner)) showAiHistory(history, summaries, first - 20); });
+                if (first + visible < count) builder.setPositiveButton("较早记录", (d, w) -> { if (active(ticket, owner)) showAiHistory(history, summaries, first + 20); });
+                showRecordDialog(builder);
+            });
+        })) LabUi.notice(this, "后台任务较多，请稍后重试");
     }
     private void renderAnswer(String value) { if (value.equals(renderedAnswer)) return; renderedAnswer = value; answerBody.removeAllViews(); answerBody.addView(linked(value)); }
     private TextView linked(String value) {
@@ -731,7 +781,7 @@ public final class LabActivity extends Activity {
             else if (which == 6) retranslateSelected(snapshot);
             else if (which == 7) navigate("subtitles", "", false);
             else if (which == 8) LabSummaryWindow.showForRecord(this, snapshot);
-            else showAiDetails();
+            else showAiDetails(snapshot);
         }).setNegativeButton("取消", null));
     }
     private void editTags(LabRecord selected) {

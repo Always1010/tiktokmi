@@ -1,6 +1,7 @@
 package mi.tiktokmi;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.net.Uri;
 import android.view.Gravity;
@@ -11,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.VideoView;
 import java.io.File;
@@ -34,6 +36,11 @@ final class LabLibraryPlayer extends FrameLayout {
     private final LinearLayout controls, buttons;
     private final TextView title, status, caption;
     private final SeekBar seek;
+    private AlertDialog captionDialog;
+    private ScrollView fullCaptionScroll;
+    private TextView fullChinese, fullOriginal;
+    private String captionKey = "";
+    private int captionFont = -1, captionWeight = -1;
     private VideoView video;
     private Runnable prepareTimeout;
     private LabRecord record;
@@ -55,7 +62,11 @@ final class LabLibraryPlayer extends FrameLayout {
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); addView(controls, bottom);
         title = LabUi.textExact(activity, "", 14, Color.WHITE); title.setMaxLines(2); controls.addView(title);
         status = LabUi.textExact(activity, "正在读取视频…", 12, 0xFFDDDDDD); status.setPadding(0, dp(8), 0, dp(8)); controls.addView(status);
-        caption = LabUi.textExact(activity, "", 15, Color.WHITE); caption.setMaxLines(5); caption.setShadowLayer(3, 0, 1, Color.BLACK); controls.addView(caption);
+        LinearLayout captionRow = LabUi.row(activity); controls.addView(captionRow);
+        caption = LabUi.textExact(activity, "", 15, Color.WHITE); caption.setMaxHeight(dp(116)); caption.setShadowLayer(3, 0, 1, Color.BLACK);
+        caption.setContentDescription("字幕预览，点击展开完整字幕"); caption.setFocusable(true); caption.setOnClickListener(v -> showFullCaption());
+        captionRow.addView(caption, new LinearLayout.LayoutParams(0, -2, 1));
+        captionRow.addView(LabUi.icon(activity, "captions", "展开完整字幕", this::showFullCaption), new LinearLayout.LayoutParams(dp(44), dp(44)));
         seek = new SeekBar(activity); seek.setMax(1000); controls.addView(seek);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar bar) { seeking = true; }
@@ -70,6 +81,7 @@ final class LabLibraryPlayer extends FrameLayout {
     private int dp(float value) { return LabUi.dp(host, value); }
     private boolean valid() { return !closed && queue.scope.equals(LabPlayback.scope()) && !host.isFinishing() && !host.isDestroyed(); }
     private void load() {
+        cues = Collections.emptyList(); caption.setText(""); captionKey = "";
         refreshGeneration++; refreshing = false; refreshPending = false;
         int ticket = ++loadTicket; final String id = queue.id();
         if (id.isEmpty()) { status.setText("此列表没有视频"); return; }
@@ -105,7 +117,7 @@ final class LabLibraryPlayer extends FrameLayout {
             if (prepareTimeout != null) { Lab.MAIN.removeCallbacks(prepareTimeout); prepareTimeout = null; }
             prepared = true; media.setLooping(true);
             if (position > 0) candidate.seekTo(Math.min(position, Math.max(0, candidate.getDuration() - 1)));
-            if (wantPlay) candidate.start(); cover.setVisibility(GONE);
+            if (wantPlay && captionDialog == null) candidate.start(); cover.setVisibility(GONE);
             status.setText((queue.index() + 1) + " / " + queue.ids.size() + " · " + (sourceIndex == 0 && !sources.get(sourceIndex).startsWith("https://") ? "离线播放" : "在线播放") + " · 上滑下一条，下滑上一条");
             paintButtons(); Lab.MAIN.removeCallbacks(ticker); Lab.MAIN.post(ticker);
         });
@@ -130,15 +142,69 @@ final class LabLibraryPlayer extends FrameLayout {
             try {
                 position = video.getCurrentPosition(); int duration = video.getDuration();
                 if (!seeking && duration > 0) seek.setProgress((int) ((long) position * 1000 / duration));
-                int i = LabSubtitleReading.activeIndex(cues, position, video.isPlaying(), LabConfig.prefs(host).getBoolean("subtitle_hold_gaps", true));
-                String value = i < 0 ? "" : cues.get(i).translation.isEmpty() ? cues.get(i).text : cues.get(i).text.isEmpty() ? cues.get(i).translation : cues.get(i).translation + "\n" + cues.get(i).text;
-                if (!value.contentEquals(caption.getText())) caption.setText(value);
+                renderCaption();
             } catch (RuntimeException ignored) { }
             Lab.MAIN.postDelayed(this, 250);
         }
     };
+    private void renderCaption() {
+        android.content.SharedPreferences prefs = LabConfig.prefs(host);
+        LabSubtitleAppearance style = LabSubtitleAppearance.read(prefs);
+        int mode = prefs.getInt("subtitle_mode", 3) & 3; if (mode == 0) mode = 3;
+        if (captionFont != style.font || captionWeight != style.weight) {
+            captionFont = style.font; captionWeight = style.weight;
+            LabSubtitleAppearance.type(caption, style.font, style.weight);
+            if (fullChinese != null) {
+                LabSubtitleAppearance.type(fullChinese, style.font, style.weight);
+                LabSubtitleAppearance.type(fullOriginal, Math.max(12, style.font - 2), style.weight);
+            }
+        }
+        boolean playing = video != null && prepared && video.isPlaying();
+        int index = LabSubtitleReading.activeIndex(cues, position, playing, prefs.getBoolean("subtitle_hold_gaps", true));
+        LabCue cue = index < 0 ? null : cues.get(index);
+        String chinese = cue == null || (mode & 1) == 0 ? "" : cue.translation;
+        String original = cue == null || (mode & 2) == 0 ? "" : cue.text;
+        String value = chinese.isEmpty() ? original : original.isEmpty() ? chinese : chinese + "\n" + original;
+        if (!value.contentEquals(caption.getText())) caption.setText(value);
+        String key = queue.id() + ":" + index + ":" + mode + ":" + value;
+        if (fullChinese != null) {
+            String chineseValue = value.isEmpty() ? "当前没有字幕" : chinese;
+            if (!chineseValue.contentEquals(fullChinese.getText())) fullChinese.setText(chineseValue);
+            fullChinese.setVisibility(chinese.isEmpty() && !value.isEmpty() ? GONE : VISIBLE);
+            if (!original.contentEquals(fullOriginal.getText())) fullOriginal.setText(original);
+            fullOriginal.setVisibility(original.isEmpty() ? GONE : VISIBLE);
+            if (!key.equals(captionKey)) fullCaptionScroll.scrollTo(0, 0);
+        }
+        captionKey = key;
+    }
+    private void showFullCaption() {
+        if (!valid() || !active || record == null || captionDialog != null) return;
+        position = position();
+        final VideoView readingVideo = video; final int readingTicket = mediaTicket; final String readingId = queue.id();
+        if (video != null && prepared) video.pause();
+        LinearLayout body = LabUi.column(host); body.setPadding(dp(18), dp(12), dp(18), dp(12));
+        fullChinese = LabUi.text(host, "", 20, LabUi.INK); fullOriginal = LabUi.text(host, "", 18, LabUi.INK);
+        fullChinese.setTextIsSelectable(true); fullOriginal.setTextIsSelectable(true);
+        body.addView(fullChinese); body.addView(fullOriginal);
+        fullCaptionScroll = new ScrollView(host); fullCaptionScroll.addView(body);
+        LinearLayout shell = LabUi.column(host);
+        int available = getHeight() > 0 ? getHeight() : host.getResources().getDisplayMetrics().heightPixels;
+        shell.addView(fullCaptionScroll, new LinearLayout.LayoutParams(-1, Math.min(dp(320), Math.max(dp(64), available / 2))));
+        captionFont = -1; captionKey = ""; renderCaption();
+        AlertDialog opened = LabUi.dialog(host, "完整字幕 · 已暂停").setView(shell).setPositiveButton("关闭", null).create();
+        captionDialog = opened;
+        opened.setOnDismissListener(ignored -> {
+            if (captionDialog != opened) return;
+            captionDialog = null; fullCaptionScroll = null; fullChinese = null; fullOriginal = null;
+            if (readingVideo != null && owns(readingVideo, readingTicket, readingId) && prepared && wantPlay) readingVideo.start();
+        });
+        opened.show();
+    }
+    private void dismissFullCaption() { if (captionDialog != null) captionDialog.dismiss(); }
     private void addButton(View button) { buttons.addView(button, new LinearLayout.LayoutParams(0, dp(44), 1)); }
     private void paintButtons() {
+        if (record == null) { dismissFullCaption(); caption.setText(""); }
+        else renderCaption();
         buttons.removeAllViews();
         View previous = LabUi.icon(host, "back", "上一个视频", () -> move(-1)); previous.setEnabled(queue.canMove(-1)); addButton(previous);
         addButton(LabUi.icon(host, wantPlay ? "pause" : "play", wantPlay ? "暂停" : "播放", () -> {
@@ -183,10 +249,10 @@ final class LabLibraryPlayer extends FrameLayout {
 
     int position() { if (video != null && prepared) try { return Math.max(0, video.getCurrentPosition()); } catch (RuntimeException ignored) { } return position; }
     void resume() { if (!valid() || active) return; active = true; if (record != null) playSource(); }
-    void pause() { position = position(); active = false; releaseVideo(); }
-    void close() { closed = true; active = false; loadTicket++; refreshGeneration++; stage.animate().cancel(); releaseVideo(); }
+    void pause() { position = position(); active = false; dismissFullCaption(); releaseVideo(); }
+    void close() { closed = true; active = false; dismissFullCaption(); loadTicket++; refreshGeneration++; stage.animate().cancel(); releaseVideo(); }
     private void releaseVideo() {
-        mediaTicket++; prepared = false; Lab.MAIN.removeCallbacks(ticker);
+        mediaTicket++; prepared = false; dismissFullCaption(); Lab.MAIN.removeCallbacks(ticker);
         if (prepareTimeout != null) { Lab.MAIN.removeCallbacks(prepareTimeout); prepareTimeout = null; }
         if (video != null) {
             VideoView old = video; video = null; old.setOnPreparedListener(null); old.setOnErrorListener(null);

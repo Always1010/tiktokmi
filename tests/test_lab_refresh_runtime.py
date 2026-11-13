@@ -93,5 +93,57 @@ public class LabActivity extends Context{
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_library_generation_details_use_selected_record_and_reject_stale_callbacks(self):
+        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
+        methods = "\n".join(method(source, signature) for signature in (
+            "private void showAiDetails()", "private void showAiDetails(LabRecord", "private boolean active(", "private boolean owns(",
+        ))
+        harness = r'''package mi.tiktokmi;import android.widget.*;
+public class LabActivity {
+ String scope="one";int generation,shown,history;boolean visual;LabRecord record;TextView question;LabUi.Dialog dialog,recordDialog;
+ boolean isFinishing(){return false;}boolean isDestroyed(){return false;}Object getApplicationContext(){return this;}int dp(int n){return n;}
+ void showRecordDialog(LabUi.Dialog d){dialog=d;recordDialog=d;shown++;}void showAiHistory(LabRecord r,boolean summaries,int offset){history++;}
+''' + methods + r'''
+ static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
+ public static void main(String[] args){
+  LabRecord selected=new LabRecord();selected.id="selected";selected.summaryGeneration="selected report";
+  LabActivity a=new LabActivity();a.showAiDetails(selected);check(a.shown==1&&a.record==null,"library opens selected record without a detail-page record");
+  a.dialog.items.click(null,2);check(Lab.queue.size()==1,"selected report read queued");Lab.run();check(a.shown==2&&TextView.last.equals("selected report"),"library displays selected report");
+  a.showAiDetails(selected);a.dialog.items.click(null,0);Lab.run();check(LabOpenAi.id.equals("selected"),"preview belongs to selected library video");
+  a.showAiDetails(selected);a.dialog.items.click(null,2);a.showAiDetails(new LabRecord());int dialogs=a.shown;Lab.run();check(a.shown==dialogs,"late result cannot replace another selected video menu on the same page");
+  a.showAiDetails(selected);a.dialog.items.click(null,4);check(a.history==1,"all request history is reachable from library");
+  a.showAiDetails(selected);LabUi.Dialog stale=a.dialog;a.generation++;stale.items.click(null,2);check(Lab.queue.isEmpty(),"old page cannot enqueue report read");
+  a.showAiDetails(selected);a.dialog.items.click(null,2);int before=a.shown;a.generation++;Lab.run();check(a.shown==before,"late report does not reopen on another page");
+  a.showAiDetails(selected);a.dialog.items.click(null,2);before=a.shown;LabPlayback.owner="two";Lab.run();check(a.shown==before,"account switch rejects queued report display");
+  LabPlayback.owner="one";a.showAiDetails(selected);a.dialog.items.click(null,1);check(Lab.queue.isEmpty(),"library has no unrelated question draft to preview");
+  Lab.accept=false;before=a.shown;a.showAiDetails(selected);a.dialog.items.click(null,2);check(Lab.queue.isEmpty()&&a.shown==before+1,"rejected queue leaves no pending work");
+ }
+}
+class LabRecord {String scope="one",id="",summary="saved",visualSummary="",summaryGeneration="",visualGeneration="",lastGeneration="";LabRecord copy(){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.summary=summary;r.visualSummary=visualSummary;r.summaryGeneration=summaryGeneration;r.visualGeneration=visualGeneration;r.lastGeneration=lastGeneration;return r;}boolean bilingualComplete(){return true;}}
+class LabPlayback {static String owner="one";static String scope(){return owner;}}
+class Lab {static boolean accept=true;static java.util.List<Runnable> queue=new java.util.ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;queue.add(r);return true;}static void run(){queue.remove(0).run();}static Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}}
+class LabAiConfig {static class Snapshot{}static Snapshot load(Object c){return new Snapshot();}}
+class LabOpenAi {static String id;static org.json.JSONObject preview(LabAiConfig.Snapshot c,LabRecord r,String q,boolean v){id=r.id;return new org.json.JSONObject("preview "+id);}}
+class LabUi {static final int INK=0;interface Click{void click(Object d,int w);}static Dialog dialog(Object a,String s){return new Dialog();}static TextView text(Object a,String s,int size,int color){return new TextView(s);}static void notice(Object a,String s){}static class Dialog{Click items;Dialog setItems(String[] s,Click c){items=c;return this;}Dialog setNegativeButton(String s,Click c){return this;}Dialog setPositiveButton(String s,Click c){return this;}Dialog setView(Object v){return this;}}}
+'''
+        sources = {
+            "mi/tiktokmi/LabActivity.java": harness,
+            "org/json/JSONObject.java": 'package org.json;public class JSONObject{String s;public JSONObject(String s){this.s=s;}public String toString(int indent){return s;}}',
+            "android/widget/TextView.java": 'package android.widget;public class TextView{public static String last;String s;public TextView(String s){this.s=s;last=s;}public String getText(){return s;}public void setTextIsSelectable(boolean b){}public void setPadding(int a,int b,int c,int d){}}',
+            "android/widget/ScrollView.java": 'package android.widget;public class ScrollView{public ScrollView(Object c){}public void addView(Object v){}}',
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            for name, text in sources.items():
+                path = work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            result = subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory] + [str(work / p) for p in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.LabActivity"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

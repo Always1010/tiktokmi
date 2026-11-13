@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOUBLES = {
     "android/content/Context.java": "package android.content;public class Context{}",
     "android/graphics/Rect.java": "package android.graphics;public class Rect{public int left,top,right=400,bottom=800;public int width(){return right-left;}public int height(){return bottom-top;}public int centerX(){return (left+right)/2;}public int centerY(){return (top+bottom)/2;}public boolean contains(int x,int y){return left<=x&&x<right&&top<=y&&y<bottom;}}",
-    "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true,visible=true;public int x,y,width=400,height=800;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}public boolean getGlobalVisibleRect(android.graphics.Rect r){r.left=Math.max(0,x);r.top=Math.max(0,y);r.right=Math.min(400,x+width);r.bottom=Math.min(800,y+height);return visible&&r.width()>0&&r.height()>0;}public void getWindowVisibleDisplayFrame(android.graphics.Rect r){}public void getLocationOnScreen(int[] at){at[0]=x;at[1]=y;}public int getWidth(){return width;}public int getHeight(){return height;}}""",
+    "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true,visible=true;public int x,y,screenX,screenY,width=400,height=800;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}public boolean getGlobalVisibleRect(android.graphics.Rect r){r.left=Math.max(0,x);r.top=Math.max(0,y);r.right=Math.min(400,x+width);r.bottom=Math.min(800,y+height);return visible&&r.width()>0&&r.height()>0;}public void getWindowVisibleDisplayFrame(android.graphics.Rect r){r.left=root.screenX;r.top=root.screenY;r.right=r.left+400;r.bottom=r.top+800;}public void getLocationOnScreen(int[] at){at[0]=root.screenX+x;at[1]=root.screenY+y;}public int getWidth(){return width;}public int getHeight(){return height;}}""",
     "android/view/Window.java": "package android.view;public class Window{final View root=new View();public View getDecorView(){return root;}}",
     "android/app/Activity.java": "package android.app;public class Activity extends android.content.Context{final android.view.Window window=new android.view.Window();public android.view.Window getWindow(){return window;}}",
     "android/os/Looper.java": """package android.os;public class Looper{private static final Looper MAIN=new Looper();public static Looper getMainLooper(){return MAIN;}public static Looper myLooper(){return MAIN;}}""",
@@ -144,7 +144,11 @@ public class Test {
   check(LabPlayback.id().equals("a"),"an adjacent partly visible card cannot replace the current video");
   next.y=0;next.root=new View();LabPlayback.event(nextOwner,"b",true);
   check(LabPlayback.id().equals("a"),"a player in another activity cannot replace the foreground video");
-  next.root=activity.getWindow().getDecorView();nextManager.source="a";
+  next.root=activity.getWindow().getDecorView();next.shown=false;
+  LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"hidden renderer cannot recover a selected video");
+  next.shown=true;next.attached=false;
+  LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"detached renderer cannot recover a selected video");
+  next.attached=true;nextManager.source="a";
   LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"shared player source must match before recovery");
   nextManager.source="b";nextOwner.cell.post=A;
   LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"native holder post must match before recovery");
@@ -188,7 +192,7 @@ public class Test {
   captions.set("123:a",true);captions.select("456:a");
   check(!captions.wanted("456:a",false),"another account cannot inherit manually shown captions");
  }
- public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;case "repeatedVideo":repeatedVideo();break;default:throw new AssertionError();}}
+ public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;case "missedSelectionLower":activity.getWindow().getDecorView().screenY=600;missedSelection();break;case "missedSelectionFloating":activity.getWindow().getDecorView().screenX=260;activity.getWindow().getDecorView().screenY=170;missedSelection();break;case "missedSelectionFloatingVertical":activity.getWindow().getDecorView().screenX=70;activity.getWindow().getDecorView().screenY=470;missedSelection();break;case "repeatedVideo":repeatedVideo();break;default:throw new AssertionError();}}
 }'''
 
 
@@ -211,7 +215,7 @@ class LabPlaybackRuntimeTest(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stderr)
-            for scenario in ("observations", "controls", "visibility", "snapshot", "captions", "missedSelection", "repeatedVideo"):
+            for scenario in ("observations", "controls", "visibility", "snapshot", "captions", "missedSelection", "missedSelectionLower", "missedSelectionFloating", "missedSelectionFloatingVertical", "repeatedVideo"):
                 with self.subTest(scenario=scenario):
                     run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=15)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

@@ -23,12 +23,16 @@ final class LabMenuView {
     }
 
     static View create(Context c, LabMenuAppearance appearance, String[] icons, String[] labels, Runnable[] actions, CheckBox footer) {
+        return create(c,appearance,icons,labels,actions,footer,null);
+    }
+
+    static View create(Context c, LabMenuAppearance appearance, String[] icons, String[] labels, Runnable[] actions, CheckBox footer, int[] colors) {
         LinearLayout grid = LabUi.column(c);
         grid.setPadding(LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10));
         grid.setBackground(LabUi.background(c,appearance.panelColor(),appearance.cornerRadiusDp));
         grid.setClipToOutline(true);grid.setClickable(true);
         if(Build.VERSION.SDK_INT>=29)grid.setForceDarkAllowed(false);
-        int circle = appearance.inkColor()==LabUi.INK ? 0xFFDCE0E6 : 0xFF393B40;
+        int circle = appearance.inkColor()==LabUi.INK ? 0xFFE0E0E0 : 0xFF3B3B3B;
         for(int start=0;start<labels.length;start+=3) {
             LinearLayout row = new LinearLayout(c);
             for(int j=0;j<3;j++) {
@@ -41,6 +45,7 @@ final class LabMenuView {
                 tile.setFocusable(true);tile.setContentDescription(labels[index]);
                 if(Build.VERSION.SDK_INT>=26)tile.setTooltipText(labels[index]);
                 ImageButton image=LabUi.icon(c,icons[index],labels[index],action);
+                image.setColorFilter(colors==null?appearance.inkColor():colors[index]);
                 image.setPadding(LabUi.dp(c,12),LabUi.dp(c,12),LabUi.dp(c,12),LabUi.dp(c,12));
                 image.setBackground(LabUi.background(c,circle,24));
                 image.setClickable(false);image.setFocusable(false);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

@@ -87,6 +87,7 @@ public class Test {
   LabJobs.generate(context,r);done(r);LabRecord partial=LabStore.get(context,r.scope,r.id);check(whisper==1&&speechChunks==0&&partial.cues.size()==2&&partial.transcriptionComplete&&!partial.bilingualComplete(),"Whisper default persists all original segments before failed translation");
   check(partial.asrModel.equals("whisper-1")&&partial.timing.equals("segments")&&partial.cues.get(0).startMs==950&&partial.cues.get(0).endMs==2750&&partial.cues.get(1).startMs==3750,"real segment times include original PTS offset");
   LabConfig.selected="gpt-transcribe";LabJobs.generate(context,r);done(r);LabRecord complete=LabStore.get(context,r.scope,r.id);check(whisper==1&&translation==2&&complete.bilingualComplete(),"translation retry reuses original Whisper even after engine preference changed");
+  check(complete.generations.size()==3&&new JSONObject(complete.generations.get(0).report).getString("purpose").equals("transcription")&&new JSONObject(complete.generations.get(1).report).getString("status").equals("http_error"),"every successful and failed request report persists across retry");
   LabJobs.summarize(context,r,false);done(r);check(analysis==1&&LabStore.get(context,r.scope,r.id).bilingualComplete(),"summary failure retains bilingual subtitles");
   LabJobs.summarize(context,r,false);done(r);check(analysis==2&&LabStore.get(context,r.scope,r.id).summary.equals("saved answer"),"summary retry stores answer");
   LabJobs.summarize(context,r,false);done(r);check(analysis==2,"unchanged summary input is cached");
@@ -133,7 +134,10 @@ public class Test {
   check(LabStore.get(context,snap.scope,snap.id).sources.equals(otherEntry.sources),"a new entry refreshes download URLs without replacing saved results");
   LabConfig.keyAvailable=true;failAnalysis=true;
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+2&&LabStore.get(context,snap.scope,snap.id).visualSummary.equals("saved answer")&&!LabJobs.status(snap).equals("已完成"),"failed explicit regeneration preserves the saved summary");
-  check(LabStore.get(context,snap.scope,snap.id).visualGeneration.equals(oldGeneration)&&new JSONObject(LabStore.get(context,snap.scope,snap.id).lastGeneration).getString("status").equals("http_error"),"failed regeneration retains old result config and publishes failure diagnostics separately");
+  LabRecord afterFailure=LabStore.get(context,snap.scope,snap.id);
+  check(afterFailure.visualGeneration.equals(oldGeneration)&&new JSONObject(afterFailure.lastGeneration).getString("status").equals("http_error"),"failed regeneration retains old result config and publishes failure diagnostics separately");
+  check(afterFailure.summaries.size()==3&&afterFailure.summaries.get(1).kind.equals("visual")&&afterFailure.summaries.get(1).text.equals("saved answer")&&afterFailure.summaries.get(2).generation.equals(oldGeneration),"successful regeneration appends a result version and failure retains every old success");
+  boolean sawFailed=false,sawSuccess=false;for(LabRecord.Generation g:afterFailure.generations){JSONObject report=new JSONObject(g.report);sawFailed|=report.getString("status").equals("http_error");sawSuccess|=report.getString("status").equals("completed");check(!g.report.contains("test-key")&&!g.report.contains("base64")&&!g.report.contains("data:image"),"persisted diagnostics exclude credentials and image payloads");}check(sawFailed&&sawSuccess,"complete diagnostic history retains success and failure");
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+3&&requestedModel.equals("second-model")&&LabJobs.status(snap).equals("已完成"),"explicit retry uses the new model and reuses subtitles");expectImages=false;
   java.lang.reflect.Field executorField=LabJobs.class.getDeclaredField("WORKERS");executorField.setAccessible(true);
   java.util.concurrent.ThreadPoolExecutor executor=(java.util.concurrent.ThreadPoolExecutor)executorField.get(null);
@@ -188,6 +192,10 @@ public class Test {
   silentPart=false;allSilent=false;
   LabAudio.longAudio=false;sentenceMode=false;
 
+  LabRecord archive=new LabRecord();archive.scope="account";archive.id="all-messages";LabStore.remember(context,archive);LabStore.update(context,archive.scope,archive.id,v->{v.transcriptionComplete=true;v.cues.add(new LabCue(0,0,1000,"original","译文"));for(int i=0;i<40;i++){v.messages.add(new LabRecord.Message("user","question "+i));v.messages.add(new LabRecord.Message("assistant","answer "+i));}});
+  LabJobs.ask(context,archive,"round 41",false);done(archive);LabRecord fullConversation=LabStore.get(context,archive.scope,archive.id);check(fullConversation.messages.size()==82&&fullConversation.messages.get(0).text.equals("question 0")&&fullConversation.messages.get(80).text.equals("round 41"),"more than forty rounds persist without deleting the oldest messages");
+  LabRecord cached=new LabRecord();cached.scope="account";cached.id="large-cache";LabStore.remember(context,cached);File source=new File(LabStore.work(context,cached),"source.mp4");try(RandomAccessFile f=new RandomAccessFile(source,"rw")){f.setLength(320L*1024*1024+1);}
+  Class<?> jobClass=Class.forName("mi.tiktokmi.LabJobs$Job");java.lang.reflect.Constructor<?> constructor=jobClass.getDeclaredConstructor(android.content.Context.class,LabRecord.class,String.class);constructor.setAccessible(true);Object job=constructor.newInstance(context,cached,"download");java.lang.reflect.Method media=LabJobs.class.getDeclaredMethod("media",android.content.Context.class,LabRecord.class,jobClass);media.setAccessible(true);check(((File)media.invoke(null,context,cached,job)).equals(source)&&source.length()==320L*1024*1024+1,"complete cached media over 320 MiB is reused without a source URL or network");
   cancellationDuringAttach();
  }
 }'''

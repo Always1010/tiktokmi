@@ -16,6 +16,39 @@ final class LabRecord {
     String sentenceSourceHash = "", sentenceDraftSourceHash = "";
     boolean sentenceTranslationPending;
     List<Message> messages = new ArrayList<>();
+    List<Generation> generations = new ArrayList<>();
+    List<Summary> summaries = new ArrayList<>();
+
+    static final class Generation {
+        String report;
+        long at;
+        Generation(String report, long at) { this.report = clean(report); this.at = at; }
+        Generation copy() { return new Generation(report, at); }
+    }
+
+    static final class Summary {
+        String kind, text, generation;
+        long at;
+        Summary(String kind, String text, String generation, long at) {
+            this.kind = clean(kind); this.text = clean(text); this.generation = clean(generation); this.at = at;
+        }
+        Summary copy() { return new Summary(kind, text, generation, at); }
+    }
+
+    void addGeneration(String report) {
+        if (clean(report).isEmpty()) return;
+        long at = System.currentTimeMillis();
+        try { at = new JSONObject(report).optLong("at", at); } catch (Exception ignored) {}
+        generations.add(new Generation(report, at));
+        lastGeneration = report;
+    }
+
+    void saveSummary(boolean visual, String text, String generation) {
+        String kind = visual ? "visual" : "summary";
+        summaries.add(new Summary(kind, text, generation, System.currentTimeMillis()));
+        if (visual) { visualSummary = text; visualGeneration = generation; }
+        else { summary = text; summaryGeneration = generation; }
+    }
     long durationMs, createdAt, updatedAt;
     boolean favorite, transcriptionComplete;
     String timing = "chunks";
@@ -65,11 +98,13 @@ final class LabRecord {
         if (messages != null) for (Message m : messages) if (m != null) {
             Message copied = new Message(m.role, m.text); copied.at = m.at; r.messages.add(copied);
         }
+        if (generations != null) for (Generation generation : generations) if (generation != null) r.generations.add(generation.copy());
+        if (summaries != null) for (Summary summary : summaries) if (summary != null) r.summaries.add(summary.copy());
         return r;
     }
 
     JSONObject json() throws Exception {
-        LabRecord r = copy();
+        LabRecord r = this;
         JSONObject value = new JSONObject().put("version", 1).put("scope", r.scope).put("id", r.id)
             .put("title", r.title).put("author", r.author).put("shareUrl", r.shareUrl)
             .put("coverUrl", r.coverUrl).put("transcript", r.transcript).put("summary", r.summary)
@@ -89,7 +124,14 @@ final class LabRecord {
             .put("sentenceTranslationPending", r.sentenceTranslationPending);
         for (Message m : r.messages)
             messageArray.put(new JSONObject().put("role", m.role).put("text", m.text).put("at", m.at));
-        return value.put("cues", cueArray).put("messages", messageArray);
+        JSONArray generationArray = new JSONArray(), summaryArray = new JSONArray();
+        for (Generation generation : r.generations)
+            generationArray.put(new JSONObject().put("report", generation.report).put("at", generation.at));
+        for (Summary summary : r.summaries)
+            summaryArray.put(new JSONObject().put("kind", summary.kind).put("text", summary.text)
+                .put("generation", summary.generation).put("at", summary.at));
+        return value.put("cues", cueArray).put("messages", messageArray)
+            .put("generations", generationArray).put("summaries", summaryArray);
     }
 
     static LabRecord from(JSONObject value) throws Exception {
@@ -123,6 +165,31 @@ final class LabRecord {
             if (m == null) continue;
             Message message = new Message(m.optString("role", ""), m.optString("text", ""));
             message.at = m.optLong("at", 0); r.messages.add(message);
+        }
+        JSONArray generations = value.optJSONArray("generations"), summaries = value.optJSONArray("summaries");
+        if (generations != null) for (int i = 0; i < generations.length(); i++) {
+            JSONObject item = generations.optJSONObject(i);
+            if (item != null) r.generations.add(new Generation(item.optString("report", ""), item.optLong("at", 0)));
+        }
+        else {
+            for (String report : new String[]{r.summaryGeneration, r.visualGeneration, r.lastGeneration}) {
+                boolean found = report.isEmpty();
+                for (Generation generation : r.generations) if (generation.report.equals(report)) found = true;
+                if (!found) {
+                    long at = r.updatedAt;
+                    try { at = new JSONObject(report).optLong("at", at); } catch (Exception ignored) {}
+                    r.generations.add(new Generation(report, at));
+                }
+            }
+        }
+        if (summaries != null) for (int i = 0; i < summaries.length(); i++) {
+            JSONObject item = summaries.optJSONObject(i);
+            if (item != null) r.summaries.add(new Summary(item.optString("kind", "summary"), item.optString("text", ""),
+                item.optString("generation", ""), item.optLong("at", 0)));
+        }
+        else {
+            if (!r.summary.isEmpty()) r.summaries.add(new Summary("summary", r.summary, r.summaryGeneration, r.updatedAt));
+            if (!r.visualSummary.isEmpty()) r.summaries.add(new Summary("visual", r.visualSummary, r.visualGeneration, r.updatedAt));
         }
         return r;
     }

@@ -1,7 +1,10 @@
 package mi.tiktokmi;
 
 import android.content.Context;
-import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Reader;
+import java.io.Writer;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -15,7 +18,7 @@ import org.json.JSONObject;
 
 final class LabStore {
     private static final Object LOCK = new Object();
-    private static final int MAX_RECORD_BYTES = 16 * 1024 * 1024;
+    private static long coverRevision;
 
     interface Editor { void edit(LabRecord record); }
 
@@ -54,9 +57,7 @@ final class LabStore {
                 record.scope = scope; record.id = id;
                 record.createdAt = createdAt > 0 ? createdAt : now;
                 record.updatedAt = Math.max(now, record.createdAt);
-                byte[] bytes = record.json().toString().getBytes(StandardCharsets.UTF_8);
-                if (bytes.length > MAX_RECORD_BYTES) throw new IOException();
-                atomicWrite(child(directory, "record.json"), bytes);
+                atomicWrite(child(directory, "record.json"), record.json().toString());
                 return record.copy();
             } catch (Exception e) { throw failure(); }
         }
@@ -100,35 +101,50 @@ final class LabStore {
         }
     }
 
-    static boolean hasCover(Context context, LabRecord record) {
+    static File coverFile(Context context, LabRecord record) {
         synchronized (LOCK) {
             try {
                 File file = child(recordDirectory(context, record.scope, record.id, false), "cover.jpg");
-                return file.isFile() && file.length() > 0 && file.length() <= 2 * 1024 * 1024;
-            } catch (Exception ignored) { return false; }
+                return file.isFile() && file.length() > 0 ? file : null;
+            } catch (Exception ignored) { return null; }
         }
+    }
+
+    static boolean hasCover(Context context, LabRecord record) {
+        return coverFile(context, record) != null;
     }
 
     static byte[] cover(Context context, LabRecord record) {
         synchronized (LOCK) {
             try {
-                File file = child(recordDirectory(context, record.scope, record.id, false), "cover.jpg");
-                if (!file.isFile() || file.length() == 0 || file.length() > 2 * 1024 * 1024) return null;
-                try (FileInputStream input = new FileInputStream(file); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                    byte[] buffer = new byte[8192];
-                    for (int n; (n = input.read(buffer)) != -1;) {
-                        if (output.size() + n > 2 * 1024 * 1024) return null;
-                        output.write(buffer, 0, n);
+                File file = coverFile(context, record);
+                if (file == null || file.length() > Integer.MAX_VALUE) return null;
+                byte[] bytes = new byte[(int) file.length()];
+                try (FileInputStream input = new FileInputStream(file)) {
+                    int offset = 0;
+                    while (offset < bytes.length) {
+                        int count = input.read(bytes, offset, bytes.length - offset);
+                        if (count < 0) return null;
+                        offset += count;
                     }
-                    return output.toByteArray();
+                    return input.read() == -1 ? bytes : null;
                 }
             } catch (Exception ignored) { return null; }
         }
     }
 
+    static long coverRevision() {
+        synchronized (LOCK) { return coverRevision; }
+    }
+
     static boolean saveCover(Context context, LabRecord record, byte[] bytes) {
-        if (bytes == null || bytes.length == 0 || bytes.length > 2 * 1024 * 1024) return false;
+        return saveCover(context, record, bytes, coverRevision());
+    }
+
+    static boolean saveCover(Context context, LabRecord record, byte[] bytes, long expectedRevision) {
+        if (bytes == null || bytes.length == 0) return false;
         synchronized (LOCK) {
+            if (expectedRevision != coverRevision) return false;
             try {
                 File directory = recordDirectory(context, record.scope, record.id, false);
                 if (read(directory, record.scope, record.id) == null) return false;
@@ -173,6 +189,7 @@ final class LabStore {
 
     static void delete(Context context, String scope, String id) {
         synchronized (LOCK) {
+            coverRevision++;
             try {
                 erase(recordDirectory(context, scope, id, false));
                 File cache = root(context.getCacheDir(), "mi_lab_work", false);
@@ -243,15 +260,25 @@ final class LabStore {
     private static LabRecord decode(File file) throws IOException {
         if (!file.exists()) return null;
         if (!file.isFile()) throw new IOException();
-        try (FileInputStream input = new FileInputStream(file)) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            for (int count; (count = input.read(buffer)) != -1;) {
-                if (output.size() + count > MAX_RECORD_BYTES) return null;
-                output.write(buffer, 0, count);
-            }
-            try { return LabRecord.from(new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8))); }
+        try (Reader input = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
+            StringBuilder json = new StringBuilder();
+            char[] buffer = new char[8192];
+            for (int count; (count = input.read(buffer)) != -1;) json.append(buffer, 0, count);
+            try { return LabRecord.from(new JSONObject(json.toString())); }
             catch (Exception malformed) { return null; }
+        }
+    }
+
+    private static void atomicWrite(File destination, String json) throws IOException {
+        File temporary = child(destination.getParentFile(), destination.getName() + ".tmp");
+        try {
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8);
+                writer.write(json); writer.flush(); output.getFD().sync();
+            }
+            if (!temporary.renameTo(destination)) throw new IOException();
+        } finally {
+            if (temporary.exists()) temporary.delete();
         }
     }
 

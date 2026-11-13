@@ -97,8 +97,12 @@ final class LabJobs {
         }catch(Exception ignored){return "";}
     }
     private static void saveReport(Context c,Job job){
-        String value=report(job);if(value.isEmpty())return;
-        try{LabStore.update(c,job.snapshot.scope,job.snapshot.id,r->r.lastGeneration=value);}catch(Exception ignored){}
+        if(job.ai==null)return;
+        List<String> reports=job.ai.drainReports();if(reports.isEmpty())return;
+        try{LabStore.update(c,job.snapshot.scope,job.snapshot.id,r->{for(String value:reports)r.addGeneration(withJobKind(value,job.kind));});}catch(Exception ignored){}
+    }
+    private static String withJobKind(String value,String kind){
+        try{return new org.json.JSONObject(value).put("jobKind",kind).toString();}catch(Exception ignored){return value;}
     }
     private static LabRecord ensureSubtitles(Context c,Job job)throws Exception{
         LabRecord record=current(c,job);
@@ -208,15 +212,15 @@ final class LabJobs {
         org.json.JSONArray frames=null;if(visual){stage(job,"正在抽取视频画面",91);frames=LabAudio.frames(media(c,record,job),record.durationMs,job.ctl);}
         stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=client(c,job).analyze(record,question,frames);job.ctl.check();
         final String generation=report(job);
-        if(question!=null){LabStore.update(c,record.scope,record.id,r->{r.messages.add(new LabRecord.Message("user",question));r.messages.add(new LabRecord.Message("assistant",answer));while(r.messages.size()>80)r.messages.remove(0);});}
+        if(question!=null){LabStore.update(c,record.scope,record.id,r->{r.messages.add(new LabRecord.Message("user",question));r.messages.add(new LabRecord.Message("assistant",answer));});}
         else{
-            LabStore.update(c,record.scope,record.id,r->{if(visual){r.visualSummary=answer;r.visualGeneration=generation;}else{r.summary=answer;r.summaryGeneration=generation;}});
+            LabStore.update(c,record.scope,record.id,r->r.saveSummary(visual,answer,generation));
         }
         changed();
     }
     private static File media(Context c,LabRecord record,Job job)throws Exception{
         File saved=LabStore.video(c,record);if(saved.isFile()&&saved.length()>0)return saved;
-        File work=LabStore.work(c,record),cached=new File(work,"source.mp4");if(cached.isFile()&&cached.length()>0&&cached.length()<=320L*1024*1024)return cached;
+        File work=LabStore.work(c,record),cached=new File(work,"source.mp4");if(cached.isFile()&&cached.length()>0)return cached;
         List<String> sources=new ArrayList<>(record.sources);if(sources.isEmpty())throw new Failure("视频地址不可用，请回到原视频后重试");
         File part=new File(work,"source.part");
         try{

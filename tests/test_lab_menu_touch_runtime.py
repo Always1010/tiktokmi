@@ -61,7 +61,7 @@ public class LinearLayout extends android.view.ViewGroup{
 public class FrameLayout extends android.view.ViewGroup{public FrameLayout(android.content.Context c){super(c);}}
 """,
     "android/widget/ImageView.java": """package android.widget;
-public class ImageView extends android.view.View{public ImageView(android.content.Context c){super(c);}public enum ScaleType{FIT_CENTER}public void setScaleType(ScaleType v){}public void setImageDrawable(Object v){}}
+public class ImageView extends android.view.View{public ImageView(android.content.Context c){super(c);}public int tint;public void setColorFilter(int color){tint=color;}public enum ScaleType{FIT_CENTER}public void setScaleType(ScaleType v){}public void setImageDrawable(Object v){}}
 """,
     "android/content/res/ColorStateList.java": "package android.content.res;public class ColorStateList{public static ColorStateList valueOf(int color){return new ColorStateList();}}",
     "android/widget/CheckBox.java": "package android.widget;public class CheckBox extends TextView{public CheckBox(android.content.Context c){super(c);}public void setTextColor(int c){}public void setButtonTintList(android.content.res.ColorStateList c){}public void setTextSize(float v){}}",

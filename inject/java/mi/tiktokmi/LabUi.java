@@ -186,7 +186,8 @@ final class LabUi {
                 else if (kind.equals("captions")) {
                     c.drawRoundRect(new RectF(3,5,21,19), 2, 2, p);
                     c.drawLine(6,10,10,10,p); c.drawLine(14,10,18,10,p); c.drawLine(6,14,13,14,p); c.drawLine(16,14,18,14,p);
-                } else if (kind.equals("folder")) { path(c,new float[]{3,6,10,6,12,9,21,9,21,20,3,20,3,6}); }
+                } else if (kind.equals("star_outline")) { path(c,new float[]{12,3,14.8f,8.7f,21,9.6f,16.5f,14,17.5f,20.2f,12,17.3f,6.5f,20.2f,7.5f,14,3,9.6f,9.2f,8.7f,12,3}); }
+                else if (kind.equals("folder")) { path(c,new float[]{3,6,10,6,12,9,21,9,21,20,3,20,3,6}); }
                 else if (kind.equals("search")) { c.drawCircle(10,10,6,p); c.drawLine(15,15,21,21,p); }
                 else if (kind.equals("more")) { p.setStyle(Paint.Style.FILL); for(int x=5;x<=19;x+=7)c.drawCircle(x,12,1.4f,p); }
                 else if (kind.equals("grip")) { p.setStyle(Paint.Style.FILL); for(int x=9;x<=15;x+=6)for(int y=7;y<=17;y+=5)c.drawCircle(x,y,.9f,p); }
