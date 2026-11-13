@@ -243,19 +243,15 @@ final class LabSubtitleWindow {
                     .putInt("subtitle_opacity", opacityBar.getProgress() + 35).apply();
                 style();
             }).create();
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(LabUi.INK);
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setTextColor(LabUi.MUTED);
-        });
         dialog.show();
     }
 
     private SeekBar slider(int maximum, int progress) {
         SeekBar bar = new SeekBar(activity);
         bar.setMax(maximum); bar.setProgress(progress);
-        bar.setProgressTintList(ColorStateList.valueOf(LabUi.INK));
-        bar.setThumbTintList(ColorStateList.valueOf(LabUi.INK));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.LINE));
+        bar.setProgressTintList(ColorStateList.valueOf(LabUi.ink(activity)));
+        bar.setThumbTintList(ColorStateList.valueOf(LabUi.ink(activity)));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.lineColor(activity)));
         return bar;
     }
 

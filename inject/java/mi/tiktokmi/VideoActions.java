@@ -6,7 +6,7 @@ public final class VideoActions {
  private static volatile WeakReference<View> selectedView=new WeakReference<View>(null);
  static void accountChanged(){selected=null;selectedView=new WeakReference<View>(null);}
  static void selected(Object holder,Object post){
-  Object content=NativeRead.get(holder,"getContentView");
+  Object content=holder instanceof View?holder:NativeRead.get(holder,"getContentView");
   if(content instanceof View){selected=post;selectedView=new WeakReference<View>((View)content);LabPlayback.selected(holder,post);Repost.reload();}
  }
  public static String currentId(){Object post=downloadPost();return post==null?null:NativeRead.aid(post);}

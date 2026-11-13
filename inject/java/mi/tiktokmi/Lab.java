@@ -71,7 +71,7 @@ final class Lab {
         try { configured=!LabConfig.key(a).isEmpty()&&!LabConfig.model(a).isEmpty(); }
         catch(RuntimeException unavailable){ configured=false; }
         if (!configured) {
-            LabUi.dialog(a,"配置 OpenAI").setMessage("请先填写 OpenAI API Key 和解读模型。")
+            LabUi.dialog(a,"配置 OpenAI").setMessage("请先保存 OpenAI API Key，解读模型已有默认选项。")
                     .setPositiveButton("去设置",(d,w)->open(a,"settings",null)).setNegativeButton("取消",null).show(); return;
         }
         if (LabConfig.prefs(a).getBoolean("api_consent",false)) { action.run(); return; }
@@ -89,6 +89,7 @@ final class Lab {
             Intent intent=new Intent().setClassName(a.getPackageName(),"com.ss.android.ugc.aweme.main.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             a.startActivity(intent);
+            if (a instanceof LabActivity) a.finish();
         } catch(RuntimeException unavailable){LabUi.notice(a,"请从 TikTok Mi 图标打开视频");}
     }
 }

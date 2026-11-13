@@ -31,7 +31,10 @@ final class LabConfig {
         prefs(context).edit().putBoolean("enabled", enabled).apply();
     }
 
-    static String model(Context context) { return prefs(context).getString("model", ""); }
+    static String model(Context context) {
+        try { return LabModels.configured(prefs(context).getString("model", LabModels.DEFAULT_MODEL)); }
+        catch (ClassCastException invalidPreference) { return LabModels.DEFAULT_MODEL; }
+    }
 
     static void setModel(Context context, String model) {
         prefs(context).edit().putString("model", model == null ? "" : model.trim()).apply();

@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOUBLES = {
     "android/content/Context.java": "package android.content;public class Context{public Context getApplicationContext(){return this;}}",
     "android/content/Intent.java": "package android.content;public class Intent{public static final int FLAG_ACTIVITY_NEW_TASK=1,FLAG_ACTIVITY_REORDER_TO_FRONT=2;final java.util.Map<String,String> extras=new java.util.HashMap<>();public Intent(){}public Intent(Context c,Class<?> type){}public Intent putExtra(String key,String value){extras.put(key,value);return this;}public String getStringExtra(String key){return extras.get(key);}public Intent setClassName(String pkg,String name){return this;}public Intent addFlags(int flags){return this;}}",
-    "android/app/Activity.java": "package android.app;public class Activity extends android.content.Context{public boolean finishing,destroyed;public boolean isFinishing(){return finishing;}public boolean isDestroyed(){return destroyed;}public String getPackageName(){return \"test\";}public void startActivity(android.content.Intent i){}}",
+    "android/app/Activity.java": "package android.app;public class Activity extends android.content.Context{public boolean finishing,destroyed;public int starts;public android.content.Intent lastIntent;public boolean isFinishing(){return finishing;}public boolean isDestroyed(){return destroyed;}public String getPackageName(){return \"test\";}public void startActivity(android.content.Intent i){starts++;lastIntent=i;}public void finish(){finishing=true;}}",
     "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
     "android/os/Handler.java": "package android.os;public class Handler{final java.util.Queue<Runnable> tasks=new java.util.concurrent.ConcurrentLinkedQueue<>();public Handler(Looper l){}public boolean post(Runnable task){tasks.add(task);return true;}public void drain(){for(Runnable task;(task=tasks.poll())!=null;)task.run();}}",
     "mi/tiktokmi/Version.java": "package mi.tiktokmi;class Version{static boolean LITE;}",
@@ -59,6 +59,11 @@ public class Test {
   check(actions==2&&LabConfig.consent,"valid confirmation grants consent and starts action");
   Lab.confirmAi(activity,selected,()->actions++);check(actions==3,"prior valid consent permits explicit current-account action");
   LabPlayback.owner="two";Lab.confirmAi(activity,selected,()->actions++);check(actions==3,"prior consent does not bypass account check");
+  LabActivity library=new LabActivity();Lab.openTikTok(library);
+  check(library.starts==1&&library.finishing,"return to video removes the laboratory screen from the task");
+  Lab.openTikTok(activity);check(activity.starts==1&&!activity.finishing,"host activity is retained");
+  Lab.open(activity,"appearance",null);check(Lab.internalNavigation(activity.lastIntent),"appearance settings use authenticated internal navigation");
+  check(!Lab.internalNavigation(new android.content.Intent()),"external intents cannot impersonate laboratory navigation");
  }
 }'''
 

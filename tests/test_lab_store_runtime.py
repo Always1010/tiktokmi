@@ -83,14 +83,22 @@ class LabStoreRuntimeTest(unittest.TestCase):
             "android/security/keystore/KeyProperties.java": '''package android.security.keystore;public class KeyProperties{public static final String KEY_ALGORITHM_AES="AES",BLOCK_MODE_GCM="GCM",ENCRYPTION_PADDING_NONE="NoPadding";public static final int PURPOSE_ENCRYPT=1,PURPOSE_DECRYPT=2;}''',
             "android/security/keystore/KeyGenParameterSpec.java": '''package android.security.keystore;public class KeyGenParameterSpec implements java.security.spec.AlgorithmParameterSpec{public static class Builder{public Builder(String s,int p){}public Builder setBlockModes(String... v){return this;}public Builder setEncryptionPaddings(String... v){return this;}public Builder setRandomizedEncryptionRequired(boolean b){return this;}public KeyGenParameterSpec build(){return new KeyGenParameterSpec();}}}''',
             "mi/tiktokmi/LabConfig.java": (ROOT / "inject/java/mi/tiktokmi/LabConfig.java").read_text(),
+            "mi/tiktokmi/LabModels.java": (ROOT / "inject/java/mi/tiktokmi/LabModels.java").read_text(),
             "mi/tiktokmi/Test.java": r'''package mi.tiktokmi;import java.io.*;import java.nio.file.*;public class Test{
  static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
  public static void main(String[] args)throws Exception{
   android.content.Context c=new android.content.Context(new File(args[0]));
-  check(!LabConfig.enabled(c)&&!LabConfig.autoCaptions(c)&&LabConfig.model(c).isEmpty()&&LabConfig.key(c).isEmpty(),"first run is disabled with no chosen model or key");
+  check(!LabConfig.enabled(c)&&!LabConfig.autoCaptions(c)&&LabConfig.model(c).equals("gpt-6-luna")&&LabConfig.key(c).isEmpty(),"first run is disabled with the default answer model and no key");
   LabConfig.setEnabled(c,true);check(LabConfig.autoCaptions(c),"automatic captions default on only after enabling");
   LabConfig.prefs(c).edit().putBoolean("auto_captions",false).apply();check(!LabConfig.autoCaptions(c),"automatic caption preference applies");
   LabConfig.setModel(c," chosen-model ");check(LabConfig.model(c).equals("chosen-model"),"model is configurable");
+  LabConfig.setModel(c,"ft:gpt-6-luna:org:custom");check(LabConfig.model(c).equals("ft:gpt-6-luna:org:custom"),"existing custom model IDs remain selected");
+  LabConfig.setModel(c,"  ");check(LabConfig.model(c).equals(LabModels.DEFAULT_MODEL),"blank legacy settings use the default answer model");
+  LabConfig.prefs(c).edit().putBoolean("model",true).apply();check(LabConfig.model(c).equals(LabModels.DEFAULT_MODEL),"corrupt preference types recover to the default without crashing");
+  LabConfig.setModel(c,null);check(LabConfig.model(c).equals(LabModels.DEFAULT_MODEL),"null settings use the default answer model");
+  check(LabModels.count()==3&&LabModels.indexOf(LabModels.DEFAULT_MODEL)==0&&LabModels.id(1).equals("gpt-6.1-terra")&&LabModels.id(2).equals("gpt-6.1-sol"),"offline presets match their selectable IDs");
+  check(LabModels.validModelId("gpt-6.1-sol")&&LabModels.validModelId("ft:gpt-6-luna:org:custom")&&!LabModels.validModelId("model with spaces")&&!LabModels.validModelId("provider/model")&&!LabModels.validModelId("   ")&&!LabModels.validModelId(null),"preset and custom IDs match the Responses client's accepted format");
+  String maxModel=new String(new char[128]).replace((char)0,'a');check(LabModels.validModelId(maxModel)&&!LabModels.validModelId(maxModel+"a"),"custom model length follows the Responses client's limit");
   check(LabConfig.transcriber(c).equals("whisper-1"),"Whisper is the default transcriber");LabConfig.setTranscriber(c,"gpt-transcribe");check(LabConfig.transcriber(c).equals("gpt-transcribe"),"experimental transcriber is selectable");
   LabConfig.prefs(c).edit().putString("transcriber","unsupported").apply();check(LabConfig.transcriber(c).equals("whisper-1"),"invalid saved model falls back to Whisper");
   LabConfig.prefs(c).edit().putBoolean("transcriber",true).apply();check(LabConfig.transcriber(c).equals("whisper-1"),"invalid saved preference type falls back to Whisper");

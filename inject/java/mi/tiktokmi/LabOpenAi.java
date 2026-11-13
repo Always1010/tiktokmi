@@ -15,7 +15,7 @@ final class LabOpenAi {
     LabOpenAi(String key,String model,LabJobs.Control ctl)throws LabJobs.Failure{
         if(key==null||key.trim().isEmpty()||key.indexOf('\r')>=0||key.indexOf('\n')>=0)throw new LabJobs.Failure("请先在实验设置中保存 OpenAI API 密钥");
         this.key=key.trim();this.model=model==null?"":model.trim();control=ctl;
-        if(this.model.isEmpty()||this.model.length()>128||!this.model.matches("[a-zA-Z0-9_.:-]+"))throw new LabJobs.Failure("请先在实验设置中填写支持 Responses 和结构化输出的模型");
+        if(this.model.isEmpty()||this.model.length()>128||!this.model.matches("[a-zA-Z0-9_.:-]+"))throw new LabJobs.Failure("请先在实验设置中选择有效的解读模型");
     }
     private HttpsURLConnection connection(String path,String type)throws Exception{
         control.check();HttpsURLConnection c=(HttpsURLConnection)new URL("https://api.openai.com/v1/"+path).openConnection();
@@ -96,7 +96,7 @@ final class LabOpenAi {
     }
     private static JSONObject message(String role,String text)throws Exception{return new JSONObject().put("role",role).put("content",text);}
     private JSONObject base(String instruction,JSONArray input)throws Exception{
-        if(model.isEmpty()||model.length()>128||!model.matches("[a-zA-Z0-9_.:-]+"))throw new LabJobs.Failure("请先在实验设置中填写支持 Responses 和结构化输出的模型");
+        if(model.isEmpty()||model.length()>128||!model.matches("[a-zA-Z0-9_.:-]+"))throw new LabJobs.Failure("请先在实验设置中选择有效的解读模型");
         return new JSONObject().put("model",model).put("store",false).put("instructions",instruction).put("input",input).put("max_output_tokens",6000);
     }
     private String response(JSONObject request)throws Exception{

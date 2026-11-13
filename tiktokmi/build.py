@@ -247,7 +247,7 @@ class Build:
         manifest_module.add_activity(manifest, PACKAGE + ".PluginEditorActivity", SETTINGS_LABEL, theme)
         if not self.lite:
             manifest_module.add_activity(manifest, PACKAGE + ".LabActivity", "Mi 实验室",
-                                         theme, affinity=package + ".mi.lab", launcher=True)
+                                         theme)
         # a .mtp opened from a file manager comes to the mod (Theme.NoDisplay: it only hands the file on)
         manifest_module.add_file_opener(manifest, PACKAGE + ".PluginOpenActivity", "Плагин TikTok Mi", 0x01030055, "mtp", ["application/octet-stream", "application/zip", "application/x-zip-compressed"])
         # and a .mtui, an interface style somebody made (UiStyle)

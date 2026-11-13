@@ -378,6 +378,14 @@ public class SettingsActivity extends Activity {
             if (Badges.freeStillOpen() && !Mine.hasFree()) column.addView(freeBanner());
             if (!donateClosed && (!supporter() || bannerAlways())) column.addView(donateBanner());
             column.addView(groupNavigation());
+            if (!Version.LITE) {
+                LinearLayout laboratory = card();
+                laboratory.addView(actionRow("tune", "字幕与 AI 解读", "Mi 实验室 · 浮球、OpenAI 和字幕设置",
+                        () -> Lab.open(this, "settings", null)));
+                laboratory.addView(actionRow("article", "我的资料库", "已保存的字幕、解读和离线视频",
+                        () -> Lab.open(this, "library", null)));
+                column.addView(wrap(laboratory));
+            }
             column.addView(wrap(actionRow("info",Local.of("Обучение"),null,() -> Tutorial.show(this))));
             column.addView(versions());
             showRestartBar();

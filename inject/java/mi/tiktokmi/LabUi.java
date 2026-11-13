@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -24,6 +25,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,8 +36,17 @@ final class LabUi {
     static final int PAPER = 0xFFFAFAFA, LINE = 0xFFE6E6E6, DARK = 0xFF171717;
     private LabUi() {}
 
+    static boolean night(Context c) { return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+    static int ink(Context c) { return night(c) ? 0xFFF5F6F7 : INK; }
+    static int muted(Context c) { return night(c) ? 0xFFBEC3C9 : 0xFF535B64; }
+    static int paper(Context c) { return night(c) ? 0xFF151719 : 0xFFFFFFFF; }
+    static int surface(Context c) { return night(c) ? 0xFF24272B : 0xFFF2F4F5; }
+    static int lineColor(Context c) { return night(c) ? 0xFF41464E : 0xFFDCE0E5; }
     static int dp(Context c, float value) { return Math.round(value * c.getResources().getDisplayMetrics().density); }
     static TextView text(Context c, String value, float size, int color) {
+        return textExact(c,value,size,color==INK?ink(c):color==MUTED?muted(c):color);
+    }
+    static TextView textExact(Context c, String value, float size, int color) {
         TextView t = new TextView(c);
         t.setText(value); t.setTextSize(size); t.setTextColor(color);
         t.setFontFeatureSettings("kern"); t.setLineSpacing(dp(c, 2), 1.08f);
@@ -47,7 +58,8 @@ final class LabUi {
         return t;
     }
     static LinearLayout column(Context c) {
-        LinearLayout l = new LinearLayout(c); l.setOrientation(LinearLayout.VERTICAL); return l;
+        LinearLayout l = new LinearLayout(c); l.setOrientation(LinearLayout.VERTICAL);
+        if (Build.VERSION.SDK_INT >= 29) l.setForceDarkAllowed(false); return l;
     }
     static LinearLayout row(Context c) {
         LinearLayout l = new LinearLayout(c); l.setGravity(Gravity.CENTER_VERTICAL); return l;
@@ -61,19 +73,21 @@ final class LabUi {
     static ImageButton icon(Context c, String name, String label, Runnable action) {
         ImageButton b = new ImageButton(c);
         b.setImageDrawable(new Glyph(name)); b.setContentDescription(label);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (Build.VERSION.SDK_INT >= 26) b.setTooltipText(label);
         b.setBackground(touch(c, 0, 12)); b.setPadding(dp(c, 11), dp(c, 11), dp(c, 11), dp(c, 11));
         b.setMinimumHeight(dp(c, 44)); b.setMinimumWidth(dp(c, 44));
         b.setOnClickListener(v -> action.run());
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
+        if (Build.VERSION.SDK_INT >= 29) b.setForceDarkAllowed(false);
         return b;
     }
     static View line(Context c) {
-        View v = new View(c); v.setBackgroundColor(LINE); v.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 1))); return v;
+        View v = new View(c); v.setBackgroundColor(lineColor(c)); v.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 1))); return v;
     }
     static TextView button(Context c, String value, Runnable action) {
-        TextView b = text(c, value, 14, -1); b.setGravity(Gravity.CENTER);
-        b.setTypeface(Typeface.create("sans-serif-medium", 0)); b.setBackground(touch(c, INK, 12));
+        TextView b = textExact(c, value, 14, paper(c)); b.setGravity(Gravity.CENTER);
+        b.setTypeface(Typeface.create("sans-serif-medium", 0)); b.setBackground(touch(c, ink(c), 12));
         b.setPadding(dp(c, 16), dp(c, 13), dp(c, 16), dp(c, 13)); b.setOnClickListener(v -> action.run());
         b.setFocusable(true); return b;
     }
@@ -83,6 +97,7 @@ final class LabUi {
         row.setMinimumHeight(dp(c, 54)); row.setBackground(touch(c, 0, 9));
         ImageButton image = icon(c, name, label, action); image.setClickable(false); image.setFocusable(false);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (Build.VERSION.SDK_INT >= 26) { image.setTooltipText(null); row.setTooltipText(label); }
         row.addView(image);
         LinearLayout content = column(c); TextView main = text(c, label, 14, dark ? -1 : INK); content.addView(main);
         if (detail != null && !detail.isEmpty()) content.addView(text(c, detail, 11, dark ? 0xFFAAAAAA : MUTED));
@@ -92,9 +107,10 @@ final class LabUi {
         row.setOnClickListener(v -> action.run()); row.setFocusable(true); return row;
     }
     static EditText field(Context c, String hint, boolean multiline) {
-        EditText e = new EditText(c); e.setTextSize(14); e.setTextColor(INK); e.setHintTextColor(MUTED);
+        EditText e = new EditText(c); e.setTextSize(14); e.setTextColor(ink(c)); e.setHintTextColor(muted(c));
         e.setHint(hint); e.setSingleLine(!multiline); e.setPadding(dp(c, 13), dp(c, 13), dp(c, 13), dp(c, 13));
-        e.setBackground(background(c, 0xFFF0F0F0, 10)); e.setSelectAllOnFocus(false);
+        e.setBackground(background(c, surface(c), 10)); e.setSelectAllOnFocus(false);
+        if (Build.VERSION.SDK_INT >= 29) e.setForceDarkAllowed(false);
         e.setHighlightColor(0x33FE2C55);
         if(Build.VERSION.SDK_INT>=29){
             GradientDrawable cursor=background(c,PINK,0);cursor.setSize(dp(c,2),dp(c,24));e.setTextCursorDrawable(cursor);
@@ -111,12 +127,14 @@ final class LabUi {
     }
 
     private static final class DialogBuilder extends AlertDialog.Builder {
-        DialogBuilder(Activity activity){super(new ContextThemeWrapper(activity,android.R.style.Theme_Material_Light_Dialog_Alert));}
+        DialogBuilder(Activity activity){super(new ContextThemeWrapper(activity,night(activity)?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert));}
         @Override public AlertDialog create(){
             AlertDialog dialog=super.create();
             dialog.setOnShowListener(ignored->{
+                if (Build.VERSION.SDK_INT >= 29 && dialog.getWindow() != null)
+                    dialog.getWindow().getDecorView().setForceDarkAllowed(false);
                 for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
-                    android.widget.Button button=dialog.getButton(which);if(button!=null)button.setTextColor(INK);
+                    android.widget.Button button=dialog.getButton(which);if(button!=null)button.setTextColor(ink(getContext()));
                 }
                 android.widget.ListView list=dialog.getListView();
                 if(list!=null){
@@ -131,7 +149,7 @@ final class LabUi {
         }
         @Override public AlertDialog show(){AlertDialog dialog=create();dialog.show();return dialog;}
         private static void tintChoice(View view){
-            ColorStateList colors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{PINK,MUTED});
+            ColorStateList colors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{PINK,muted(view.getContext())});
             if(view instanceof android.widget.CheckedTextView)((android.widget.CheckedTextView)view).setCheckMarkTintList(colors);
             if(view instanceof android.widget.CompoundButton)((android.widget.CompoundButton)view).setButtonTintList(colors);
             if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)tintChoice(group.getChildAt(i));}

@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''package mi.tiktokmi;
 import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
 public class Test {
- static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper;static String activeId="video";
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video";
  static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
  static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
  static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
@@ -45,7 +45,7 @@ public class Test {
    }
    JSONObject request=new JSONObject(posted.toString("UTF-8"));check(Boolean.FALSE.equals(request.get("store")),"responses must disable storage");
    if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
-   else{analysis++;LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
+   else{analysis++;check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
    code=200;return code;
   }catch(Exception e){throw new IOException(e);}}
   public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(url.getHost().equals("cdn.example")?new byte[]{1}:result.getBytes("UTF-8"));}
@@ -65,7 +65,8 @@ public class Test {
   LabJobs.summarize(context,r,false);done(r);check(analysis==2&&LabStore.get(context,r.scope,r.id).summary.equals("saved answer"),"summary retry stores answer");
   LabJobs.summarize(context,r,false);done(r);check(analysis==2,"unchanged summary input is cached");
   LabJobs.ask(context,r,"question",false);done(r);check(whisper==1&&translation==2&&analysis==3&&LabStore.get(context,r.scope,r.id).messages.size()==2,"question reuses same bilingual Whisper subtitles");
-  LabJobs.summarize(context,r,true);done(r);check(whisper==1&&translation==2&&analysis==4&&LabStore.get(context,r.scope,r.id).visualSummary.equals("saved answer"),"visual analysis reuses Whisper subtitles");
+  check(LabAudio.frameCalls==0,"subtitles-only summaries and questions never extract screenshots");
+  expectImages=true;LabJobs.summarize(context,r,true);done(r);check(whisper==1&&translation==2&&analysis==4&&LabAudio.frameCalls==1&&LabStore.get(context,r.scope,r.id).visualSummary.equals("saved answer"),"visual analysis extracts screenshots and reuses Whisper subtitles");expectImages=false;
   LabRecord fallback=video("fallback");LabConfig.selected="gpt-transcribe";LabJobs.generate(context,fallback);done(fallback);partial=LabStore.get(context,fallback.scope,fallback.id);check(speechChunks==2&&partial.cues.size()==1&&!partial.transcriptionComplete&&partial.asrModel.equals("gpt-transcribe"),"experimental engine checkpoints each completed original chunk");
   LabConfig.selected="whisper-1";LabJobs.generate(context,fallback);done(fallback);check(speechChunks==3&&whisper==1&&LabStore.get(context,fallback.scope,fallback.id).bilingualComplete(),"unfinished fallback engine stays sticky across preference changes");
   LabRecord retry=video("whisper-retry");failWhisper=true;LabJobs.generate(context,retry);done(retry);check(whisper==2&&!LabStore.get(context,retry.scope,retry.id).transcriptionComplete,"whole Whisper failure leaves no original completion");
@@ -75,6 +76,7 @@ public class Test {
   LabRecord changed=video("changed");LabStore.update(context,changed.scope,changed.id,x->{x.mediaHash="different-source";x.asrModel="gpt-transcribe";x.cues.add(new LabCue(0,750,10750,"old original",""));x.summary="old";x.visualSummary="old visual";x.messages.add(new LabRecord.Message("user","old question"));});LabJobs.generate(context,changed);done(changed);LabRecord replaced=LabStore.get(context,changed.scope,changed.id);check(whisper==oldWhisper+1&&replaced.asrModel.equals("whisper-1")&&replaced.summary.isEmpty()&&replaced.visualSummary.isEmpty()&&replaced.messages.isEmpty(),"changed source resets engine to new selection and clears stale generated context");
   activeId="video";
   LabRecord snap=r.copy();LabJobs.ask(context,r,"snapshot",false);r.scope="changed";r.id="changed";done(snap);check(LabStore.get(context,"changed","changed")==null&&LabStore.get(context,"account","video").messages.size()==4,"job account and ID are captured");
+  check(LabAudio.frameCalls==1,"turning screenshots off after visual analysis skips extraction for follow-up questions");
   badSegment(-1,2);badSegment(0,21);badSegment(2,1);badSegment(Double.NaN,2);badSegment(0,Double.POSITIVE_INFINITY);badSegment("0",2);
   JSONObject unordered=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",2).put("end",3).put("text","one")).put(new JSONObject().put("start",1).put("end",4).put("text","two")));try{LabOpenAi.parseSegments(unordered,0,20000);throw new AssertionError("accepted unordered segments");}catch(LabJobs.Failure good){}
   JSONObject overlap=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",1).put("end",3).put("text","one")).put(new JSONObject().put("start",2).put("end",4).put("text","two")));
@@ -112,7 +114,8 @@ class LabJobsRuntimeTest(unittest.TestCase):
              static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}
              static Audio decode(File f,File work,LabJobs.Control ctl)throws Exception{File wav=new File(work,"test.wav");try(FileOutputStream out=new FileOutputStream(wav)){out.write(new byte[100]);}return new Audio(wav);}
              static File fullWav(Audio audio,File work,LabJobs.Control ctl)throws Exception{File f=new File(work,"whole.wav");try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(640044);}return f;}
-             static JSONArray frames(File f,long duration,LabJobs.Control ctl){return new JSONArray();}
+             static int frameCalls;
+             static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
              static byte[] read(File f,int max)throws Exception{return java.nio.file.Files.readAllBytes(f.toPath());}
             }""",
             "mi/tiktokmi/Test.java": HARNESS,

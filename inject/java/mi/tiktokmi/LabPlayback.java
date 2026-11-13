@@ -37,7 +37,7 @@ public final class LabPlayback {
     static void selected(Object holder, Object post) {
         if (!Lab.enabled()) return;
         if (Looper.myLooper()!=Looper.getMainLooper()) { Lab.MAIN.post(()->selected(holder,post)); return; }
-        Object content=NativeRead.get(holder,"getContentView");
+        Object content=holder instanceof View?holder:NativeRead.get(holder,"getContentView");
         if (!(content instanceof View)) return;
         String next=NativeRead.aid(post);
         if(next.isEmpty())return;
@@ -52,6 +52,9 @@ public final class LabPlayback {
         if(!resumed && controller.get()==owner && eventId.equals(id) && now-lastEvent<120)return;
         Object post=NativeRead.get(owner,"LLJJJIL");
         if(!eventId.equals(NativeRead.aid(post)))return;
+        // Some feed cards have no VideoDescAssem selection callback. Recover from
+        // the native panel's current holder, never from a prefetched player alone.
+        if(!eventId.equals(id)||!onScreen(cell.get()))recoverSelection(owner,post,eventId);
         Object visible=VideoActions.downloadPost();
         if(visible!=null && !eventId.equals(NativeRead.aid(visible)))return;
         View selectedCell=cell.get();
@@ -59,6 +62,29 @@ public final class LabPlayback {
                 &&!eventId.equals(NativeRead.aid(selected.get())))return;
         id=eventId; selected=new WeakReference<>(post); controller=new WeakReference<>(owner); playing=true;lastEvent=now;
         LabOverlay.playbackChanged();
+    }
+    private static void recoverSelection(Object owner,Object post,String eventId) {
+        if(!"47.2.41".equals(Version.TIKTOK))return;
+        Object holder=NativeRead.get(owner,"LLLILZ");
+        if(!eventId.equals(NativeRead.aid(NativeRead.get(holder,"getAweme"))))return;
+        Object manager=NativeRead.get(owner,"getPlayerManager");
+        if(!eventId.equals(NativeRead.string(NativeRead.get(manager,"LJLIIIL"))))return;
+        Object player=NativeRead.get(holder,"V");
+        Object content=NativeRead.get(NativeRead.get(player,"getSurfaceHolder"),"getView");
+        if(!(content instanceof View))content=NativeRead.get(player,"getVideoView");
+        if(!(content instanceof View))content=NativeRead.get(NativeRead.get(holder,"Q3"),"getVideoView");
+        if(!(content instanceof View))return;
+        View view=(View)content;Activity activity=Watch.here();
+        if(activity==null||view.getRootView()!=activity.getWindow().getDecorView()||!onScreen(view))return;
+        android.graphics.Rect frame=new android.graphics.Rect(),bounds=new android.graphics.Rect();
+        view.getWindowVisibleDisplayFrame(frame);
+        if(!view.getGlobalVisibleRect(bounds)||!bounds.contains(frame.centerX(),frame.centerY()))return;
+        VideoActions.selected(view,post);
+    }
+    private static boolean onScreen(View view) {
+        if(view==null||!view.isShown()||!view.isAttachedToWindow())return false;
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        return view.getGlobalVisibleRect(bounds)&&bounds.width()>0&&bounds.height()>0;
     }
     public static void paused(Object owner,String eventId) {
         if(!Lab.enabled())return;

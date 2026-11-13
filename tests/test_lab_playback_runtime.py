@@ -10,7 +10,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
     "android/content/Context.java": "package android.content;public class Context{}",
-    "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}}""",
+    "android/graphics/Rect.java": "package android.graphics;public class Rect{public int left,top,right=400,bottom=800;public int width(){return right-left;}public int height(){return bottom-top;}public int centerX(){return (left+right)/2;}public int centerY(){return (top+bottom)/2;}public boolean contains(int x,int y){return left<=x&&x<right&&top<=y&&y<bottom;}}",
+    "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true,visible=true;public int x,y,width=400,height=800;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}public boolean getGlobalVisibleRect(android.graphics.Rect r){r.left=Math.max(0,x);r.top=Math.max(0,y);r.right=Math.min(400,x+width);r.bottom=Math.min(800,y+height);return visible&&r.width()>0&&r.height()>0;}public void getWindowVisibleDisplayFrame(android.graphics.Rect r){}public void getLocationOnScreen(int[] at){at[0]=x;at[1]=y;}public int getWidth(){return width;}public int getHeight(){return height;}}""",
     "android/view/Window.java": "package android.view;public class Window{final View root=new View();public View getDecorView(){return root;}}",
     "android/app/Activity.java": "package android.app;public class Activity extends android.content.Context{final android.view.Window window=new android.view.Window();public android.view.Window getWindow(){return window;}}",
     "android/os/Looper.java": """package android.os;public class Looper{private static final Looper MAIN=new Looper();public static Looper getMainLooper(){return MAIN;}public static Looper myLooper(){return MAIN;}}""",
@@ -22,7 +23,8 @@ DOUBLES = {
     "mi/tiktokmi/Version.java": 'package mi.tiktokmi;class Version{static String TIKTOK="47.2.41";}',
     "mi/tiktokmi/Account.java": 'package mi.tiktokmi;class Account{static String current="123",live="123";static boolean known;static String id(){return current;}static String liveId(){return live;}static boolean identityKnown(){return known;}}',
     "mi/tiktokmi/Margy.java": "package mi.tiktokmi;class Margy{static android.content.Context current=new android.content.Context();static android.content.Context context(){return current;}}",
-    "mi/tiktokmi/VideoActions.java": """package mi.tiktokmi;class VideoActions{static Object current;static final java.util.Map<android.app.Activity,Object> visible=new java.util.IdentityHashMap<>();static Object downloadPost(){return current;}static Object downloadPost(android.app.Activity activity){return visible.get(activity);}}""",
+    "mi/tiktokmi/VideoActions.java": """package mi.tiktokmi;class VideoActions{static Object current;static final java.util.Map<android.app.Activity,Object> visible=new java.util.IdentityHashMap<>();static Object downloadPost(){return current;}static Object downloadPost(android.app.Activity activity){return visible.get(activity);}static void selected(Object holder,Object post){current=post;visible.put(Watch.here(),post);LabPlayback.selected(holder,post);}}""",
+    "mi/tiktokmi/Watch.java": "package mi.tiktokmi;class Watch{static android.app.Activity current;static android.app.Activity here(){return current;}}",
     "mi/tiktokmi/SponsorBlock.java": "package mi.tiktokmi;class SponsorBlock{static boolean photos(Object value){return ((Test.Post)value).photos;}}",
     "mi/tiktokmi/DownloadQuality.java": """package mi.tiktokmi;import java.util.*;class DownloadQuality{static List<String> all(Object value){return value instanceof List?(List<String>)value:Collections.emptyList();}static String first(Object value){List<String> values=all(value);return values.isEmpty()?null:values.get(0);}}""",
     "mi/tiktokmi/LabRecord.java": """package mi.tiktokmi;import java.util.*;class LabRecord{String scope="",id="",title="",author="",shareUrl="",coverUrl="";long durationMs;List<String> sources=new ArrayList<>();}""",
@@ -53,9 +55,15 @@ public class Test {
   public void seek(float percent){seeks++;seekValue=percent;}
  }
  public static class Owner{
-  Post post;final Manager manager;Owner(Post post,Manager manager){this.post=post;this.manager=manager;}
+  Post post;NativeCell cell;final Manager manager;Owner(Post post,Manager manager){this.post=post;this.manager=manager;}
   public Post LLJJJIL(){return post;}public Manager getPlayerManager(){return manager;}
+  public NativeCell LLLILZ(){return cell;}
  }
+ public static class NativeCell{
+  Post post;final Renderer renderer;NativeCell(Post post,View view){this.post=post;renderer=new Renderer(view);}
+  public Post getAweme(){return post;}public Renderer V(){return renderer;}
+ }
+ public static class Renderer{final View view;Renderer(View view){this.view=view;}public View getVideoView(){return view;}}
  static final Post A=new Post("a"),B=new Post("b");
  static final Manager manager=new Manager();static final Owner owner=new Owner(A,manager);
  static final Activity activity=new Activity();static final View cell=new View();
@@ -105,6 +113,32 @@ public class Test {
   check(!LabPlayback.visible(activity),"a stale shown cell cannot override the actually visible native post");
   VideoActions.visible.put(activity,A);check(LabPlayback.visible(activity),"matching native current post remains visible");
  }
+ static void missedSelection(){
+  start();Watch.current=activity;VideoActions.visible.put(activity,A);
+  View next=new View();next.root=activity.getWindow().getDecorView();next.visible=false;
+  Manager nextManager=new Manager();nextManager.source="b";
+  Owner nextOwner=new Owner(B,nextManager);nextOwner.cell=new NativeCell(B,next);
+  LabPlayback.event(nextOwner,"b",true);
+  check(LabPlayback.id().equals("a"),"off-screen prefetched holder cannot replace selection");
+  next.visible=true;next.y=700;
+  LabPlayback.event(nextOwner,"b",true);
+  check(LabPlayback.id().equals("a"),"an adjacent partly visible card cannot replace the current video");
+  next.y=0;next.root=new View();LabPlayback.event(nextOwner,"b",true);
+  check(LabPlayback.id().equals("a"),"a player in another activity cannot replace the foreground video");
+  next.root=activity.getWindow().getDecorView();nextManager.source="a";
+  LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"shared player source must match before recovery");
+  nextManager.source="b";nextOwner.cell.post=A;
+  LabPlayback.event(nextOwner,"b",true);check(LabPlayback.id().equals("a"),"native holder post must match before recovery");
+  nextOwner.cell.post=B;cell.visible=false;
+  LabPlayback.event(nextOwner,"b",true);
+  check(LabPlayback.id().equals("b")&&LabPlayback.visible(activity),"native current holder recovers a missed description selection while the old cell stays attached and shown");
+  check(VideoActions.current==B&&LabPlayback.snapshot().id.equals("b"),"recovery also updates menu actions and the captured video");
+  check(LabPlayback.toggle("b")&&nextManager.pauses==1,"recovered selection controls its own player");
+  LabPlayback.event(owner,"a",true);check(LabPlayback.id().equals("b"),"late old-video callback cannot undo recovery");
+  LabPlayback.clear();VideoActions.current=A;VideoActions.visible.put(activity,A);LabPlayback.seed(activity);
+  android.os.SystemClock.now+=200;LabPlayback.event(nextOwner,"b",false);
+  check(LabPlayback.id().equals("b")&&LabPlayback.visible(activity),"progress recovers a seeded selection even without resume or description callbacks");
+ }
  static void snapshot(){
   check(LabPlayback.scope().equals("123"),"initial library can use persisted identity before native service confirms it");
   Account.known=true;Account.live=null;check(LabPlayback.scope().equals("guest")&&Account.current.equals("123"),"confirmed logout cannot expose the persisted account library");
@@ -135,7 +169,7 @@ public class Test {
   captions.set("123:a",true);captions.select("456:a");
   check(!captions.wanted("456:a",false),"another account cannot inherit manually shown captions");
  }
- public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;default:throw new AssertionError();}}
+ public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;default:throw new AssertionError();}}
 }'''
 
 
@@ -158,7 +192,7 @@ class LabPlaybackRuntimeTest(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stderr)
-            for scenario in ("observations", "controls", "visibility", "snapshot", "captions"):
+            for scenario in ("observations", "controls", "visibility", "snapshot", "captions", "missedSelection"):
                 with self.subTest(scenario=scenario):
                     run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=15)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
