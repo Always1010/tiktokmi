@@ -1,0 +1,117 @@
+"""Saved covers survive restarts; playback stays inside the selected result set."""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_lab_store_runtime import JSON_ARRAY, JSON_OBJECT
+from test_lab_export_runtime import method
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+class LabLibraryRuntimeTest(unittest.TestCase):
+    def test_cover_cache_reuses_disk_without_network_and_respects_deletion(self):
+        sources = {
+            "org/json/JSONObject.java": JSON_OBJECT,
+            "org/json/JSONArray.java": JSON_ARRAY,
+            "android/content/Context.java": '''package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}public Context getApplicationContext(){return this;}}''',
+            "android/graphics/Bitmap.java": '''package android.graphics;public class Bitmap{public static class CompressFormat{public static final CompressFormat JPEG=new CompressFormat();}public int getByteCount(){return 100;}public int getWidth(){return 320;}public int getHeight(){return 480;}public void recycle(){}public static Bitmap createScaledBitmap(Bitmap b,int w,int h,boolean f){return b;}public boolean compress(CompressFormat f,int q,java.io.OutputStream out){try{out.write("jpeg-valid".getBytes());return true;}catch(Exception e){return false;}}}''',
+            "android/graphics/BitmapFactory.java": '''package android.graphics;public class BitmapFactory{public static class Options{public boolean inJustDecodeBounds;public int inSampleSize,outWidth,outHeight;}public static Bitmap decodeByteArray(byte[] b,int o,int n,Options p){if(b==null||!new String(b,o,n).startsWith("jpeg-valid"))return null;if(p.inJustDecodeBounds){p.outWidth=320;p.outHeight=480;return null;}return new Bitmap();}}''',
+            "android/media/MediaMetadataRetriever.java": '''package android.media;public class MediaMetadataRetriever{public static final int OPTION_CLOSEST_SYNC=2;public void setDataSource(String p){}public android.graphics.Bitmap getFrameAtTime(long p,int m){return null;}public void release(){}}''',
+            "android/os/SystemClock.java": 'package android.os;public class SystemClock{public static long elapsedRealtime(){return System.nanoTime()/1000000;}}',
+            "android/util/LruCache.java": '''package android.util;public class LruCache<K,V>{final java.util.Map<K,V> map=new java.util.concurrent.ConcurrentHashMap<>();public LruCache(int n){}protected int sizeOf(K k,V v){return 1;}public V get(K k){return map.get(k);}public V put(K k,V v){return map.put(k,v);}public void evictAll(){map.clear();}}''',
+            "android/widget/ImageView.java": '''package android.widget;public class ImageView{public volatile android.graphics.Bitmap image;Object tag;android.content.Context c;public ImageView(android.content.Context c){this.c=c;}public android.content.Context getContext(){return c;}public void setTag(Object t){tag=t;}public Object getTag(){return tag;}public void setImageDrawable(Object d){image=null;}public void setImageBitmap(android.graphics.Bitmap b){image=b;}}''',
+            "mi/tiktokmi/Lab.java": '''package mi.tiktokmi;class Lab{static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}}''',
+            "mi/tiktokmi/LabPlayback.java": '''package mi.tiktokmi;class LabPlayback{static volatile String owner="one";static String scope(){return owner;}}''',
+            "mi/tiktokmi/Test.java": r'''package mi.tiktokmi;
+import java.io.*;import java.net.*;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;import javax.net.ssl.*;import android.widget.ImageView;
+public class Test{
+ static AtomicInteger requests=new AtomicInteger();static CountDownLatch entered,release;static volatile boolean fail;
+ static class Connection extends HttpsURLConnection{
+  Connection(URL u){super(u);}public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}public String getCipherSuite(){return "test";}public java.security.cert.Certificate[] getLocalCertificates(){return null;}public java.security.cert.Certificate[] getServerCertificates(){return null;}
+  public int getResponseCode(){return fail?500:200;}public InputStream getInputStream()throws IOException{requests.incrementAndGet();if(entered!=null){entered.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException e){throw new IOException(e);}}return new ByteArrayInputStream("jpeg-valid".getBytes());}
+ }
+ static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
+ static LabRecord record(String scope,String id){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.coverUrl="https://images.test/"+id;return r;}
+ static void drain()throws Exception{java.lang.reflect.Field f=LabCovers.class.getDeclaredField("FLIGHTS");f.setAccessible(true);Map<?,?> flights=(Map<?,?>)f.get(null);java.lang.reflect.Field w=LabCovers.class.getDeclaredField("WORK");w.setAccessible(true);ThreadPoolExecutor work=(ThreadPoolExecutor)w.get(null);for(int i=0;i<300;i++){synchronized(flights){if(flights.isEmpty()&&work.getActiveCount()==0&&work.getQueue().isEmpty())return;}Thread.sleep(10);}throw new AssertionError("cover worker did not finish");}
+ static void forget()throws Exception{java.lang.reflect.Field f=LabCovers.class.getDeclaredField("MEMORY");f.setAccessible(true);((android.util.LruCache<?,?>)f.get(null)).evictAll();}
+ public static void main(String[] args)throws Exception{
+  URL.setURLStreamHandlerFactory(protocol->protocol.equals("https")?new URLStreamHandler(){protected URLConnection openConnection(URL u){return new Connection(u);}}:null);
+  android.content.Context c=new android.content.Context(new File(args[0]));LabRecord a=record("one","a");
+  if(args.length>1){ImageView view=new ImageView(c);LabCovers.bind(view,a);drain();check(view.image!=null&&requests.get()==0,"fresh process reads cover entirely from persistent storage");return;}
+  LabStore.remember(c,a);ImageView first=new ImageView(c);LabCovers.bind(first,a);drain();check(first.image!=null&&requests.get()==1&&LabStore.cover(c,a)!=null,"first access downloads and persists cover");
+  forget();a.coverUrl="https://images.test/expired";fail=true;ImageView again=new ImageView(c);LabCovers.bind(again,a);drain();check(again.image!=null&&requests.get()==1,"existing cover bypasses the network even with an expired URL");
+  LabStore.clearWork(c);forget();LabCovers.bind(again,a);drain();check(again.image!=null&&requests.get()==1,"temporary cache cleanup preserves persistent covers");
+  check(!LabStore.saveCover(c,a,new byte[0])&&new String(LabStore.cover(c,a)).equals("jpeg-valid"),"invalid replacement preserves the previous file");
+  LabRecord other=record("two","a");LabStore.remember(c,other);check(LabStore.cover(c,other)==null,"same video in another account has a separate cache");
+  LabRecord gone=record("one","gone");LabStore.remember(c,gone);fail=false;entered=new CountDownLatch(1);release=new CountDownLatch(1);ImageView reused=new ImageView(c);LabCovers.bind(reused,gone);check(entered.await(3,TimeUnit.SECONDS),"download started");
+  for(int i=0;i<20;i++)LabCovers.prefetch(c,gone);reused.setTag("one:another-video");LabStore.delete(c,"one","gone");release.countDown();drain();
+  check(requests.get()==2&&reused.image==null&&LabStore.get(c,"one","gone")==null&&!LabStore.existingVideo(c,gone).getParentFile().exists(),"deduplicated late cover cannot target a recycled view or recreate a deleted record");
+  entered=null;release=null;LabRecord switched=record("one","switched");LabStore.remember(c,switched);entered=new CountDownLatch(1);release=new CountDownLatch(1);ImageView hidden=new ImageView(c);LabCovers.bind(hidden,switched);check(entered.await(3,TimeUnit.SECONDS),"second download started");LabPlayback.owner="two";release.countDown();drain();check(hidden.image==null&&LabStore.cover(c,switched)==null,"account switch rejects a delayed cover before publication");LabPlayback.owner="one";
+  check(LabStore.get(c,"one","a")!=null,"other covers and records remain intact");
+ }
+}''',
+        }
+        for name in ("LabCue", "LabRecord", "LabStore", "LabCovers"):
+            sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            for name, source in sources.items():
+                file = work / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(source)
+            built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            for suffix in ([], ["restart"]):
+                run = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.Test", str(work / "app")] + suffix, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_result_order_boundaries_and_stale_player_callbacks(self):
+        player = (ROOT / "inject/java/mi/tiktokmi/LabLibraryPlayer.java").read_text()
+        harness = '''package mi.tiktokmi;import java.util.*;
+class LabPlayback{static String owner="one";static String scope(){return owner;}}
+class Host{boolean destroyed,finishing;Object getApplicationContext(){return this;}boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}}
+class Lab{static boolean accept=true;static final List<Runnable> tasks=new ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;tasks.add(r);return true;}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}static void one(){tasks.remove(0).run();}}
+class LabStore{static LabRecord result=new LabRecord();static LabRecord get(Object c,String scope,String id){return result;}}
+class LabSubtitleReading{static List<LabCue> display(Object c,LabRecord r){return r.cues;}}
+class Status{void setText(String s){}}
+class VideoView{}
+public class Player{
+ LabRecord record=new LabRecord();List<LabCue> cues=new ArrayList<>();Status status=new Status();boolean refreshing,refreshPending;int refreshGeneration,loadTicket,paints,releases;void paintButtons(){paints++;}void releaseVideo(){releases++;}
+ boolean closed,active=true;int mediaTicket=7;Host host=new Host();LabVideoQueue queue=new LabVideoQueue("one",Arrays.asList("a","b","c"),"b");VideoView video=new VideoView();
+''' + method(player, "private boolean valid(") + method(player, "private boolean owns(") + method(player, "void refresh(") + '''
+ static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
+ public static void main(String[] args){
+  List<String> ids=new ArrayList<>(Arrays.asList("a","b","b","c"));Player p=new Player();LabVideoQueue q=new LabVideoQueue("one",ids,"b");ids.clear();
+  check(q.id().equals("b")&&q.ids.size()==3,"queue freezes and deduplicates the selected results");check(q.move(1)&&q.id().equals("c")&&!q.move(1)&&q.id().equals("c"),"last item does not wrap or leave results");check(q.move(-1)&&q.id().equals("b")&&q.move(-1)&&!q.move(-1),"downward navigation respects first item");
+  LabRecord a=new LabRecord();a.id="a";a.title="Drone";a.favorite=true;a.tags.add("tech");LabRecord b=new LabRecord();b.id="b";b.summary="saved coffee";LabRecord c=new LabRecord();c.id="c";c.author="WALKS";
+  List<LabRecord> records=Arrays.asList(a,b,c);Set<String> offline=new HashSet<>(Arrays.asList("b","c"));
+  check(LabVideoQueue.filter(records,offline,"favorites","tech","drone").equals(Arrays.asList(a)),"favorite, tag and query intersect");check(LabVideoQueue.filter(records,offline,"offline","","saved").equals(Arrays.asList(b)),"summary search obeys offline filter");check(LabVideoQueue.filter(records,offline,"all","","walks").equals(Arrays.asList(c)),"author search is case insensitive");
+  Player refresh=new Player();for(int i=0;i<200;i++)refresh.refresh();check(Lab.tasks.size()==1,"watch notification burst queues one read");Lab.one();check(Lab.tasks.size()==1&&refresh.paints==1,"watch displays completed read and coalesces a single follow-up");Lab.one();check(Lab.tasks.isEmpty()&&!refresh.refreshing&&refresh.paints==2,"watch refresh settles");
+  Lab.accept=false;refresh.refresh();check(!refresh.refreshing,"watch read rejection releases loading state");Lab.accept=true;refresh.refresh();Lab.one();check(refresh.paints==3,"watch can retry after rejection");
+  refresh.refresh();refresh.loadTicket++;refresh.refreshGeneration++;refresh.refreshing=false;LabRecord replacement=new LabRecord();refresh.record=replacement;Lab.one();check(refresh.record==replacement,"old read cannot replace the newly selected video");
+  LabStore.result=null;refresh.refresh();Lab.one();check(refresh.record==null&&refresh.releases==1,"deleted current video stops playing without leaving the queue");
+  check(p.owns(p.video,7,"b"),"current prepared callback may control playback");check(!p.owns(new VideoView(),7,"b")&&!p.owns(p.video,6,"b")&&!p.owns(p.video,7,"a"),"old player, generation and video callbacks are rejected");
+  p.active=false;check(!p.owns(p.video,7,"b"),"background callback cannot restart playback");p.active=true;LabPlayback.owner="two";check(!p.owns(p.video,7,"b"),"another account cannot receive playback");LabPlayback.owner="one";p.host.destroyed=true;check(!p.owns(p.video,7,"b"),"destroyed Activity cannot receive playback");p.host.destroyed=false;p.closed=true;check(!p.owns(p.video,7,"b"),"closed session rejects callbacks");
+ }
+}'''
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            sources = {"mi/tiktokmi/Player.java": harness, "org/json/JSONObject.java": JSON_OBJECT, "org/json/JSONArray.java": JSON_ARRAY}
+            for name in ("LabCue", "LabRecord", "LabVideoQueue"):
+                sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
+            for name, source in sources.items():
+                file = work / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(source)
+            built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            run = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.Player"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

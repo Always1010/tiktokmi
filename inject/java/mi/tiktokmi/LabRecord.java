@@ -9,6 +9,7 @@ final class LabRecord {
     String scope = "", id = "", title = "", author = "", shareUrl = "", coverUrl = "";
     String transcript = "", summary = "", visualSummary = "", mediaHash = "", error = "";
     String asrModel = "";
+    String summaryGeneration = "", visualGeneration = "", lastGeneration = "";
     List<String> sources = new ArrayList<>(), tags = new ArrayList<>();
     List<LabCue> cues = new ArrayList<>();
     List<LabCue> sentenceCues = new ArrayList<>(), sentenceDraft = new ArrayList<>();
@@ -51,6 +52,7 @@ final class LabRecord {
         r.shareUrl = clean(shareUrl); r.coverUrl = clean(coverUrl); r.transcript = clean(transcript);
         r.summary = clean(summary); r.visualSummary = clean(visualSummary); r.mediaHash = clean(mediaHash);
         r.error = clean(error); r.timing = clean(timing); r.asrModel = clean(asrModel);
+        r.summaryGeneration = clean(summaryGeneration); r.visualGeneration = clean(visualGeneration); r.lastGeneration = clean(lastGeneration);
         r.durationMs = durationMs; r.createdAt = createdAt; r.updatedAt = updatedAt;
         r.favorite = favorite; r.transcriptionComplete = transcriptionComplete;
         if (sources != null) for (String source : sources) if (source != null) r.sources.add(source);
@@ -73,6 +75,7 @@ final class LabRecord {
             .put("coverUrl", r.coverUrl).put("transcript", r.transcript).put("summary", r.summary)
             .put("visualSummary", r.visualSummary).put("mediaHash", r.mediaHash).put("error", r.error)
             .put("asrModel", r.asrModel)
+            .put("summaryGeneration", r.summaryGeneration).put("visualGeneration", r.visualGeneration).put("lastGeneration", r.lastGeneration)
             .put("durationMs", r.durationMs).put("createdAt", r.createdAt).put("updatedAt", r.updatedAt)
             .put("favorite", r.favorite).put("transcriptionComplete", r.transcriptionComplete).put("timing", r.timing);
         value.put("sources", strings(r.sources)).put("tags", strings(r.tags));
@@ -99,6 +102,7 @@ final class LabRecord {
         r.visualSummary = value.optString("visualSummary", ""); r.mediaHash = value.optString("mediaHash", "");
         r.error = value.optString("error", ""); r.timing = value.optString("timing", "chunks");
         r.asrModel = value.optString("asrModel", "");
+        r.summaryGeneration = value.optString("summaryGeneration", ""); r.visualGeneration = value.optString("visualGeneration", ""); r.lastGeneration = value.optString("lastGeneration", "");
         r.durationMs = value.optLong("durationMs", 0); r.createdAt = value.optLong("createdAt", 0);
         r.updatedAt = value.optLong("updatedAt", 0); r.favorite = value.optBoolean("favorite", false);
         r.transcriptionComplete = value.optBoolean("transcriptionComplete", false);

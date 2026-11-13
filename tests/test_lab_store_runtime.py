@@ -46,17 +46,18 @@ public class Test {
  static LabRecord snapshot(String scope,String id){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.title="A \"title\"\n中文";r.sources.add("https://example.test/one");return r;}
  public static void main(String[] args)throws Exception{
   android.content.Context c=new android.content.Context(new File(args[0]));
-  if(args.length>1){LabRecord r=LabStore.get(c,"one","a");check(r!=null&&r.summary.equals("saved summary")&&r.favorite&&r.tags.size()==1&&r.bilingualComplete()&&r.asrModel.equals("whisper-1"),"fresh process reads the complete record and its original transcription model");return;}
-  LabRecord legacy=LabRecord.from(new org.json.JSONObject("{\"version\":1,\"scope\":\"legacy\",\"id\":\"old\"}"));check(legacy.asrModel.isEmpty(),"older library records keep an unspecified transcription model");
+  if(args.length>1){LabRecord r=LabStore.get(c,"one","a");check(r!=null&&r.summary.equals("saved summary")&&r.favorite&&r.tags.size()==1&&r.bilingualComplete()&&r.asrModel.equals("whisper-1")&&r.summaryGeneration.equals("summary config")&&r.visualGeneration.equals("visual config"),"fresh process reads the complete record and its original transcription model");return;}
+  LabRecord legacy=LabRecord.from(new org.json.JSONObject("{\"version\":1,\"scope\":\"legacy\",\"id\":\"old\"}"));check(legacy.asrModel.isEmpty()&&legacy.summaryGeneration.isEmpty()&&legacy.visualGeneration.isEmpty()&&legacy.lastGeneration.isEmpty(),"older library records keep an unspecified transcription model");
   LabRecord source=snapshot("one","a");source.summary="untrusted snapshot";LabRecord initial=LabStore.remember(c,source);
   check(initial.summary.isEmpty()&&!initial.favorite,"remember accepts only source metadata");
   source.sources.clear();check(LabStore.get(c,"one","a").sources.size()==1,"snapshot is detached");
-  LabRecord generated=LabStore.update(c,"one","a",r->{r.favorite=true;r.tags.add("saved");r.summary="saved summary";r.visualSummary="visual";r.transcript="hello\nworld";r.mediaHash="hash";r.asrModel="whisper-1";r.transcriptionComplete=true;r.cues.add(new LabCue(7,10,100,"hello","你好"));r.messages.add(new LabRecord.Message("user","question"));});
+  LabRecord generated=LabStore.update(c,"one","a",r->{r.favorite=true;r.tags.add("saved");r.summary="saved summary";r.visualSummary="visual";r.summaryGeneration="summary config";r.visualGeneration="visual config";r.lastGeneration="last config";r.transcript="hello\nworld";r.mediaHash="hash";r.asrModel="whisper-1";r.transcriptionComplete=true;r.cues.add(new LabCue(7,10,100,"hello","你好"));r.messages.add(new LabRecord.Message("user","question"));});
   long created=generated.createdAt;
+  check(LabStore.get(c,"one","a").summaryGeneration.equals("summary config")&&LabStore.get(c,"one","a").visualGeneration.equals("visual config")&&LabStore.get(c,"one","a").lastGeneration.equals("last config"),"generation records are persisted with their matching results");
   generated.cues.get(0).translation="mutated";generated.messages.get(0).text="mutated";generated.tags.clear();
   LabRecord fresh=LabStore.get(c,"one","a");check(fresh.bilingualComplete()&&fresh.cues.get(0).translation.equals("你好")&&fresh.messages.get(0).text.equals("question")&&fresh.tags.size()==1,"nested reads are detached");
   LabRecord refreshed=snapshot("one","a");refreshed.title="new title";refreshed.sources.set(0,"https://example.test/refreshed");LabRecord merged=LabStore.remember(c,refreshed);
-  check(merged.summary.equals("saved summary")&&merged.visualSummary.equals("visual")&&merged.favorite&&merged.tags.size()==1&&merged.cues.size()==1&&merged.createdAt==created&&merged.sources.get(0).endsWith("refreshed")&&merged.asrModel.equals("whisper-1"),"refresh preserves generated data and original transcription model");
+  check(merged.summary.equals("saved summary")&&merged.visualSummary.equals("visual")&&merged.favorite&&merged.tags.size()==1&&merged.cues.size()==1&&merged.createdAt==created&&merged.sources.get(0).endsWith("refreshed")&&merged.asrModel.equals("whisper-1")&&merged.summaryGeneration.equals("summary config")&&merged.visualGeneration.equals("visual config"),"refresh preserves generated data and original transcription model");
   for(String entry:new String[]{"feed","favorites","likes","profile"}){
    LabRecord visit=snapshot("one","a");visit.title=entry;visit.shareUrl="https://example.test/video/a?entry="+entry;visit.sources.set(0,"https://example.test/"+entry);
    LabRecord reused=LabStore.remember(c,visit);

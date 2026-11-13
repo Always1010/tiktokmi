@@ -14,8 +14,7 @@ final class LabJobs {
     static final class Failure extends IOException {Failure(String message){super(message);}}
     static final class Control {
         volatile boolean cancelled;volatile HttpsURLConnection connection;volatile Thread thread;
-        final long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(20);
-        void check()throws Failure{if(cancelled||Thread.currentThread().isInterrupted())throw new Failure("已取消；已完成的字幕会保留");if(System.nanoTime()>deadline)throw new Failure("任务超时；已完成的字幕会保留，请手动重试");}
+        void check()throws Failure{if(cancelled||Thread.currentThread().isInterrupted())throw new Failure("已取消；已完成的字幕会保留");}
         synchronized void attach(HttpsURLConnection c)throws Failure{check();connection=c;}
         synchronized void detach(HttpsURLConnection c){if(connection==c)connection=null;}
         synchronized void finished(){thread=null;}
@@ -27,7 +26,24 @@ final class LabJobs {
     private static final LinkedHashMap<String,Job> JOBS=new LinkedHashMap<>();
     private static final Set<Runnable> LISTENERS=new CopyOnWriteArraySet<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    private static final class Job {String credential="",credentialFailure="";final String model,transcriber;final boolean sentenceTranslation;final LabRecord snapshot;final String kind;final Control ctl=new Control();volatile String status="等待处理";volatile int progress;volatile boolean busy=true;Job(Context c,LabRecord r,String kind){snapshot=r.copy();this.kind=kind;model=LabConfig.model(c);transcriber=LabConfig.transcriber(c);sentenceTranslation=LabConfig.prefs(c).getBoolean("sentence_translation",true);if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}}}
+    private static final class Job {
+        String credential="",credentialFailure="";
+        final String transcriber;
+        final LabAiConfig.Snapshot config;
+        final boolean sentenceTranslation;
+        final LabRecord snapshot;
+        final String kind;
+        final Control ctl=new Control();
+        LabOpenAi ai;
+        volatile String status="等待处理";
+        volatile int progress;
+        volatile boolean busy=true;
+        Job(Context c,LabRecord r,String kind){
+            snapshot=r.copy();this.kind=kind;config=LabAiConfig.load(c).copy();transcriber=LabConfig.transcriber(c);
+            sentenceTranslation=LabConfig.prefs(c).getBoolean("sentence_translation",true);
+            if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}
+        }
+    }
     private interface Action {void run(Context context,Job job)throws Exception;}
     static void addListener(Runnable listener){if(listener!=null)LISTENERS.add(listener);}
     static void removeListener(Runnable listener){LISTENERS.remove(listener);}
@@ -60,14 +76,30 @@ final class LabJobs {
             job.ctl.thread=Thread.currentThread();
             try{job.ctl.check();LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
             catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
-            finally{job.credential="";job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
+            finally{saveReport(app,job);job.credential="";job.ai=null;job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
         });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.credential="";job.busy=false;}
         changed();
     }
     private static void trim(){Iterator<Job> iterator=JOBS.values().iterator();while(JOBS.size()>32&&iterator.hasNext()){if(!iterator.next().busy)iterator.remove();}}
     private static void stage(Job job,String status,int progress)throws Failure{job.ctl.check();job.status=status;job.progress=progress;changed();}
     private static LabRecord current(Context c,Job j){return LabStore.get(c,j.snapshot.scope,j.snapshot.id);}
-    private static LabOpenAi client(Context c,Job j)throws Exception{if(!j.credentialFailure.isEmpty())throw new Failure(j.credentialFailure);return new LabOpenAi(j.credential,j.model,j.ctl);}
+    private static LabOpenAi client(Context c,Job j)throws Exception{
+        if(!j.credentialFailure.isEmpty())throw new Failure(j.credentialFailure);
+        if(j.ai==null)j.ai=new LabOpenAi(j.credential,j.config,j.ctl);
+        return j.ai;
+    }
+    private static String report(Job job){
+        if(job.ai==null)return "";
+        try{
+            org.json.JSONObject report=job.ai.lastReport();
+            if(report==null||report.toString().equals("{}"))return "";
+            report.put("jobKind",job.kind);return report.toString();
+        }catch(Exception ignored){return "";}
+    }
+    private static void saveReport(Context c,Job job){
+        String value=report(job);if(value.isEmpty())return;
+        try{LabStore.update(c,job.snapshot.scope,job.snapshot.id,r->r.lastGeneration=value);}catch(Exception ignored){}
+    }
     private static LabRecord ensureSubtitles(Context c,Job job)throws Exception{
         LabRecord record=current(c,job);
         if(record.asrModel.isEmpty()&&!record.cues.isEmpty())record=LabStore.update(c,record.scope,record.id,r->r.asrModel="segments".equals(r.timing)?"whisper-1":"gpt-transcribe");
@@ -86,11 +118,18 @@ final class LabJobs {
             if(!audio.hash.equals(record.mediaHash)){
                 if(!record.mediaHash.isEmpty())engine=configured;
                 final String selectedEngine=engine;
-                record=LabStore.update(c,record.scope,record.id,r->{r.cues.clear();r.sentenceCues.clear();r.sentenceDraft.clear();r.sentenceSourceHash="";r.sentenceDraftSourceHash="";r.sentenceTranslationPending=false;r.transcript="";r.transcriptionComplete=false;r.mediaHash=audio.hash;r.summary="";r.visualSummary="";r.messages.clear();r.durationMs=Math.max(r.durationMs,audio.duration);r.asrModel=selectedEngine;r.timing="whisper-1".equals(selectedEngine)?"segments":"chunks";});
+                record=LabStore.update(c,record.scope,record.id,r->{r.cues.clear();r.sentenceCues.clear();r.sentenceDraft.clear();r.sentenceSourceHash="";r.sentenceDraftSourceHash="";r.sentenceTranslationPending=false;r.transcript="";r.transcriptionComplete=false;r.mediaHash=audio.hash;r.summary="";r.visualSummary="";r.summaryGeneration="";r.visualGeneration="";r.messages.clear();r.durationMs=Math.max(r.durationMs,audio.duration);r.asrModel=selectedEngine;r.timing="whisper-1".equals(selectedEngine)?"segments":"chunks";});
             }
             if("whisper-1".equals(engine)){
-                stage(job,"Whisper 正在识别原始音轨",15);File whole=LabAudio.fullWav(audio,work,job.ctl);
-                List<LabCue> cues=ai.transcribeWhisper(whole,audio.chunks.get(0).startMs,(whole.length()-44)/32.0);job.ctl.check();
+                stage(job,"正在准备原始音轨",10);List<LabAudio.Chunk> parts=LabAudio.whisperParts(audio,work,job.ctl);List<LabCue> cues=new ArrayList<>();
+                try{
+                    for(LabAudio.Chunk part:parts){
+                        stage(job,"Whisper 正在识别原始音轨 "+(part.id+1)+"/"+parts.size(),10+(int)(part.id*45L/parts.size()));
+                        for(LabCue cue:ai.transcribeWhisper(part.file,part.startMs,(part.file.length()-44)/32.0))cues.add(new LabCue(cues.size(),cue.startMs,cue.endMs,cue.text,""));
+                        job.ctl.check();part.file.delete();
+                    }
+                }finally{for(LabAudio.Chunk part:parts)part.file.delete();}
+                if(cues.isEmpty())throw new Failure("Whisper 未识别到可用的语音字幕");
                 record=LabStore.update(c,record.scope,record.id,r->{r.cues=new ArrayList<>(cues);r.transcript=transcript(r.cues);r.transcriptionComplete=true;r.timing="segments";});changed();
             }else{
                 Set<Integer> completed=new HashSet<>();for(LabCue cue:record.cues)completed.add(cue.id);
@@ -168,9 +207,10 @@ final class LabJobs {
         if(!record.bilingualComplete())throw new Failure("双语字幕尚未完成，请重试");
         org.json.JSONArray frames=null;if(visual){stage(job,"正在抽取视频画面",91);frames=LabAudio.frames(media(c,record,job),record.durationMs,job.ctl);}
         stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=client(c,job).analyze(record,question,frames);job.ctl.check();
+        final String generation=report(job);
         if(question!=null){LabStore.update(c,record.scope,record.id,r->{r.messages.add(new LabRecord.Message("user",question));r.messages.add(new LabRecord.Message("assistant",answer));while(r.messages.size()>80)r.messages.remove(0);});}
         else{
-            LabStore.update(c,record.scope,record.id,r->{if(visual)r.visualSummary=answer;else r.summary=answer;});
+            LabStore.update(c,record.scope,record.id,r->{if(visual){r.visualSummary=answer;r.visualGeneration=generation;}else{r.summary=answer;r.summaryGeneration=generation;}});
         }
         changed();
     }
@@ -191,14 +231,14 @@ final class LabJobs {
         URL u=new URL(value);if(!"https".equalsIgnoreCase(u.getProtocol())||u.getHost().isEmpty()||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443))throw new IOException();return u;
     }
     private static void fetch(String value,File target,Job job)throws Exception{
-        URL url=safeUrl(value);long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(3);
+        URL url=safeUrl(value);
         for(int redirect=0;redirect<=5;redirect++){
             job.ctl.check();HttpsURLConnection connection=(HttpsURLConnection)url.openConnection();
             try{
                 job.ctl.attach(connection);connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(20000);connection.setRequestProperty("Accept","video/*,application/octet-stream;q=0.9,*/*;q=0.1");
                 int status=connection.getResponseCode();if(status==301||status==302||status==303||status==307||status==308){String location=connection.getHeaderField("Location");if(location==null)throw new IOException();url=safeUrl(new URL(url,location).toString());continue;}
-                if(status!=200)throw new IOException();long length=connection.getContentLength();if(length>320L*1024*1024)throw new Failure("视频超过 320 MB 限制");String type=connection.getContentType();if(type!=null&&(type.startsWith("text/")||type.contains("json")))throw new IOException();
-                long total=0;try(InputStream in=connection.getInputStream();OutputStream out=new BufferedOutputStream(new FileOutputStream(target))){byte[] buffer=new byte[32768];int n;while((n=in.read(buffer))!=-1){job.ctl.check();if(System.nanoTime()>deadline)throw new IOException();total+=n;if(total>320L*1024*1024)throw new Failure("视频超过 320 MB 限制");out.write(buffer,0,n);}}
+                if(status!=200)throw new IOException();long length=connection.getContentLength();String type=connection.getContentType();if(type!=null&&(type.startsWith("text/")||type.contains("json")))throw new IOException();
+                long total=0;try(InputStream in=connection.getInputStream();OutputStream out=new BufferedOutputStream(new FileOutputStream(target))){byte[] buffer=new byte[32768];int n;while((n=in.read(buffer))!=-1){job.ctl.check();total+=n;out.write(buffer,0,n);}}
                 if(total==0||(length>=0&&total!=length))throw new IOException();return;
             }finally{job.ctl.detach(connection);connection.disconnect();}
         }

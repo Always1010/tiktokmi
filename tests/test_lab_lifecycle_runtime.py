@@ -8,6 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
+    "mi/tiktokmi/LabCovers.java": "package mi.tiktokmi;class LabCovers{static void prefetch(android.content.Context c,LabRecord r){}}",
     "android/content/Context.java": "package android.content;public class Context{public Context getApplicationContext(){return this;}}",
     "android/content/Intent.java": "package android.content;public class Intent{public static final int FLAG_ACTIVITY_NEW_TASK=1,FLAG_ACTIVITY_REORDER_TO_FRONT=2;final java.util.Map<String,String> extras=new java.util.HashMap<>();public Intent(){}public Intent(Context c,Class<?> type){}public Intent putExtra(String key,String value){extras.put(key,value);return this;}public String getStringExtra(String key){return extras.get(key);}public Intent setClassName(String pkg,String name){return this;}public Intent addFlags(int flags){return this;}}",
     "android/app/Activity.java": "package android.app;public class Activity extends android.content.Context{public boolean finishing,destroyed;public int starts;public android.content.Intent lastIntent;public boolean isFinishing(){return finishing;}public boolean isDestroyed(){return destroyed;}public String getPackageName(){return \"test\";}public void startActivity(android.content.Intent i){starts++;lastIntent=i;}public void finish(){finishing=true;}}",

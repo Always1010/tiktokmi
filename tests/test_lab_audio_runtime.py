@@ -33,7 +33,7 @@ public class Test {
   samples(writer,48000,48000,2,123456);samples(writer,48000*10,48000,2,1123456);
   LabAudio.Audio audio=(LabAudio.Audio)finish.invoke(writer);check(audio.chunks.size()==2&&audio.chunks.get(0).startMs==123&&audio.duration==11123,"resampled chunks preserve original offset");
   try(RandomAccessFile wav=new RandomAccessFile(audio.chunks.get(0).file,"r")){wav.seek(44);check((short)(wav.read()|(wav.read()<<8))==4000,"stereo downmix");}
-  check(LabAudio.fullWav(audio,audio.chunks.get(0).file.getParentFile(),new LabJobs.Control()).length()==352044,"whole-track WAV payload");
+  check(LabAudio.whisperParts(audio,audio.chunks.get(0).file.getParentFile(),new LabJobs.Control()).get(0).file.length()==352044,"short audio remains one whole-track upload");
   File dir=audio.chunks.get(0).file.getParentFile(),video=new File(root,"source.mp4");try(FileOutputStream out=new FileOutputStream(video)){out.write(1);}
   org.json.JSONArray chunks=new org.json.JSONArray();for(LabAudio.Chunk chunk:audio.chunks)chunks.put(new org.json.JSONObject().put("start",chunk.startMs).put("end",chunk.endMs));
   org.json.JSONObject index=new org.json.JSONObject().put("source",LabAudio.hash(video,new LabJobs.Control())).put("hash",audio.hash).put("duration",audio.duration).put("chunks",chunks);
@@ -50,8 +50,17 @@ public class Test {
    writer=writer(root,"fractional-"+rate);samples(writer,rate*10,rate,1,0);audio=(LabAudio.Audio)finish.invoke(writer);
    check(audio.chunks.size()==1&&audio.duration==10000&&audio.chunks.get(0).file.length()==320044,"fractional rates finish exactly on the chunk boundary without a phantom tail");
   }
-  writer=writer(root,"maximum");for(int second=0;second<600;second++)samples(writer,44100,44100,1,second*1000000L);
-  audio=(LabAudio.Audio)finish.invoke(writer);check(audio.chunks.size()==60&&audio.duration==600000,"exactly ten minutes of 44.1kHz audio stays within the duration limit");
+  writer=writer(root,"long");for(int second=0;second<1601;second++)samples(writer,44100,44100,1,750000000L+second*1000000L);
+  audio=(LabAudio.Audio)finish.invoke(writer);check(audio.chunks.size()==161&&audio.duration==2351000,"audio beyond ten minutes retains a late original offset and fractional-rate alignment");
+  dir=audio.chunks.get(0).file.getParentFile();chunks=new org.json.JSONArray();for(LabAudio.Chunk chunk:audio.chunks)chunks.put(new org.json.JSONObject().put("start",chunk.startMs).put("end",chunk.endMs));
+  index=new org.json.JSONObject().put("version",3).put("source",LabAudio.hash(video,new LabJobs.Control())).put("hash",audio.hash).put("duration",audio.duration).put("chunks",chunks).put("padding",new String(new char[70000]));
+  cache=new File(dir,"audio-index.json");try(FileOutputStream out=new FileOutputStream(cache)){out.write(index.toString().getBytes("UTF-8"));}
+  check(cache.length()>65536&&LabAudio.decode(video,dir,new LabJobs.Control()).hash.equals(audio.hash),"long audio cache has no old chunk-count, offset or index-size ceiling");
+  java.util.List<LabAudio.Chunk> parts=LabAudio.whisperParts(audio,dir,new LabJobs.Control());check(parts.size()==3,"long audio splits into upload-sized parts");long payload=0,position=750000;
+  for(LabAudio.Chunk part:parts){check(part.file.length()<=LabAudio.MAX_UPLOAD_BYTES&&part.startMs==position,"upload size and original timeline boundaries");payload+=part.file.length()-44;position=part.endMs;try(RandomAccessFile wav=new RandomAccessFile(part.file,"r")){byte[] header=new byte[44];wav.readFully(header);ByteBuffer h=ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);check(h.getInt(4)==part.file.length()-8&&h.getInt(40)==part.file.length()-44,"each upload has a valid WAV header");}}
+  check(payload==1601L*32000&&position==audio.duration,"no samples or timestamps lost between uploads");
+  android.os.Build.VERSION.SDK_INT=27;check(LabAudio.frames(video,audio.duration,new LabJobs.Control()).length()==16,"long video frame sampling remains available");
+  check(android.media.MediaMetadataRetriever.lastTime>600000000L,"frames include the later part of a long video");
  }
 }'''
 
@@ -64,14 +73,14 @@ class LabAudioRuntimeTest(unittest.TestCase):
         sources = {
             "org/json/JSONObject.java": json_object,
             "org/json/JSONArray.java": json_array,
-            "android/graphics/Bitmap.java": 'package android.graphics;public class Bitmap{public enum CompressFormat{JPEG}public boolean compress(CompressFormat f,int quality,java.io.OutputStream out){throw new UnsupportedOperationException();}public void recycle(){}}',
+            "android/graphics/Bitmap.java": 'package android.graphics;public class Bitmap{public enum CompressFormat{JPEG}public boolean compress(CompressFormat f,int quality,java.io.OutputStream out){return true;}public void recycle(){}}',
             "android/media/AudioFormat.java": 'package android.media;public class AudioFormat{public static final int ENCODING_PCM_16BIT=2,ENCODING_PCM_FLOAT=4;}',
             "android/media/MediaFormat.java": 'package android.media;public class MediaFormat{public static final String KEY_MIME="mime",KEY_DURATION="durationUs",KEY_SAMPLE_RATE="sample-rate",KEY_CHANNEL_COUNT="channel-count";public String getString(String k){throw new UnsupportedOperationException();}public int getInteger(String k){throw new UnsupportedOperationException();}public long getLong(String k){throw new UnsupportedOperationException();}public boolean containsKey(String k){return false;}}',
             "android/media/MediaExtractor.java": 'package android.media;public class MediaExtractor{public void setDataSource(String path){throw new UnsupportedOperationException();}public int getTrackCount(){return 0;}public MediaFormat getTrackFormat(int i){return null;}public void selectTrack(int i){}public int readSampleData(java.nio.ByteBuffer b,int o){return -1;}public long getSampleTime(){return 0;}public boolean advance(){return false;}public void release(){}}',
             "android/media/MediaCodec.java": 'package android.media;import java.nio.ByteBuffer;public class MediaCodec{public static final int BUFFER_FLAG_END_OF_STREAM=4,BUFFER_FLAG_CODEC_CONFIG=2,INFO_OUTPUT_FORMAT_CHANGED=-2;public static class BufferInfo{public int offset,size,flags;public long presentationTimeUs;}public static MediaCodec createDecoderByType(String s){throw new UnsupportedOperationException();}public void configure(MediaFormat f,Object s,Object c,int flags){}public void start(){}public void stop(){}public void release(){}public int dequeueInputBuffer(long t){return -1;}public ByteBuffer getInputBuffer(int i){return null;}public void queueInputBuffer(int i,int o,int size,long pts,int flags){}public int dequeueOutputBuffer(BufferInfo b,long t){return -1;}public MediaFormat getOutputFormat(){return null;}public ByteBuffer getOutputBuffer(int i){return null;}public void releaseOutputBuffer(int i,boolean r){}}',
-            "android/media/MediaMetadataRetriever.java": 'package android.media;public class MediaMetadataRetriever{public static final int METADATA_KEY_DURATION=9,OPTION_CLOSEST_SYNC=2;public void setDataSource(String s){throw new UnsupportedOperationException();}public String extractMetadata(int k){return null;}public android.graphics.Bitmap getScaledFrameAtTime(long t,int option,int w,int h){return null;}public void release(){}}',
+            "android/media/MediaMetadataRetriever.java": 'package android.media;public class MediaMetadataRetriever{public static final int METADATA_KEY_DURATION=9,OPTION_CLOSEST_SYNC=2;public static long lastTime;public void setDataSource(String s){}public String extractMetadata(int k){return null;}public android.graphics.Bitmap getScaledFrameAtTime(long t,int option,int w,int h){lastTime=t;return new android.graphics.Bitmap();}public void release(){}}',
             "android/os/Build.java": 'package android.os;public class Build{public static class VERSION{public static int SDK_INT=23;}}',
-            "android/util/Base64.java": 'package android.util;public class Base64{public static final int NO_WRAP=2;public static String encodeToString(byte[] b,int flags){throw new UnsupportedOperationException();}}',
+            "android/util/Base64.java": 'package android.util;public class Base64{public static final int NO_WRAP=2;public static String encodeToString(byte[] b,int flags){return "test";}}',
             "mi/tiktokmi/LabJobs.java": 'package mi.tiktokmi;class LabJobs{static class Failure extends java.io.IOException{Failure(String text){super(text);}}static class Control{void check()throws Failure{}}}',
             "mi/tiktokmi/LabAudio.java": (ROOT / "inject/java/mi/tiktokmi/LabAudio.java").read_text(),
             "mi/tiktokmi/Test.java": HARNESS,

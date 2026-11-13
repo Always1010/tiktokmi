@@ -11,14 +11,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
-import android.widget.ScrollView;
-import android.widget.SeekBar;
+import android.text.StaticLayout;
+import android.text.Layout;
+import java.util.ArrayList;
 import android.widget.TextView;
 import java.util.Collections;
 import java.util.List;
@@ -30,8 +28,16 @@ final class LabSubtitleWindow {
     private final SharedPreferences preferences;
     private final Runnable dismissed;
     private final Rect bounds = new Rect();
-    private LinearLayout card;
-    private ScrollView scroll;
+    private FrameLayout card;
+    private LinearLayout panel, body, pager;
+    private TextView pageLabel;
+    private ImageButton previous, nextPage;
+    private final List<ImageButton> buttons = new ArrayList<>();
+    private LabSubtitleAppearance appearance;
+    private String fullChinese = "", fullOriginal = "", pageKey = "", cueKey = "";
+    private List<String[]> pages = Collections.emptyList();
+    private int page, timelinePage = -1, bottom;
+    private long cueStart, cueEnd;
     private TextView chinese, original, hint, clock, chineseToggle, originalToggle;
     private ImageButton playback;
     private Drawable playImage, pauseImage;
@@ -44,7 +50,8 @@ final class LabSubtitleWindow {
     private String sourceKey = "", dismissedKey = "";
     private long position, duration;
     private boolean playing, drawnPlaying, hasPlaybackState, geometryLoaded;
-    private int languageMode = -1, font = -1, opacity = -1;
+    private int languageMode = -1;
+    private String styleKey = "";
     private int left, top, width, height;
 
     LabSubtitleWindow(Activity activity, FrameLayout host, Runnable dismissed) {
@@ -76,6 +83,7 @@ final class LabSubtitleWindow {
         }
         style();
         showCue();
+        layout();
         String time = LabUi.time(this.position) + " / " + LabUi.time(this.duration);
         text(clock, time);
         if (!hasPlaybackState || drawnPlaying != playing) {
@@ -98,71 +106,45 @@ final class LabSubtitleWindow {
     boolean isVisible() { return card != null && card.getParent() == host && card.getVisibility() == View.VISIBLE; }
 
     private void create() {
-        card = LabUi.column(activity);
-        card.setElevation(dp(10));
-        card.setClipToOutline(true);
-        card.setPadding(dp(6), dp(2), dp(6), 0);
-        card.setOnClickListener(v -> { });
-
-        LinearLayout header = LabUi.row(activity);
-        header.addView(icon("captions", "打开当前字幕资料", () -> {
-            if (record != null) Lab.open(activity, "detail", record);
-        }));
-        chineseToggle = language("中", "显示或隐藏中文字幕", 1);
-        originalToggle = language("原", "显示或隐藏原文字幕", 2);
-        header.addView(chineseToggle); header.addView(originalToggle);
-        ImageButton grip = icon("grip", "拖动字幕窗", () -> { });
-        header.addView(grip, new LinearLayout.LayoutParams(0, dp(40), 1));
-        grip.setOnTouchListener(gesture(false));
-        header.addView(icon("tune", "字幕显示设置", this::settings));
-        header.addView(icon("close", "关闭当前视频的字幕窗", () -> {
-            dismissedKey = sourceKey; hide(); dismissed.run();
-        }));
-        card.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
-
-        scroll = new ScrollView(activity);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setPadding(dp(12), dp(2), dp(12), dp(2));
-        LinearLayout body = LabUi.column(activity);
-        body.setGravity(Gravity.CENTER_VERTICAL);
-        chinese = LabUi.text(activity, "", 18, 0xFFFFFFFF);
-        original = LabUi.text(activity, "", 16, 0xFFBBBBBB);
-        original.setPadding(0, dp(6), 0, 0);
-        chinese.setTextIsSelectable(true); original.setTextIsSelectable(true);
-        hint = LabUi.text(activity, "", 11, 0xFF999999);
-        hint.setPadding(0, dp(8), 0, 0);
-        body.addView(chinese); body.addView(original); body.addView(hint);
-        scroll.addView(body, new ScrollView.LayoutParams(-1, -1));
-        card.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        LinearLayout footer = LabUi.row(activity);
-        playback = icon("play", "播放视频", () -> {
-            if (record == null || !LabPlayback.toggle(record.id))
-                LabUi.notice(activity, "当前播放器暂不支持播放控制，请使用视频原有控件");
-        });
-        playImage = playback.getDrawable();
-        pauseImage = icon("pause", "暂停视频", () -> { }).getDrawable();
-        footer.addView(playback);
-        clock = LabUi.text(activity, "", 11, 0xFFBBBBBB);
-        footer.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
-        ImageButton resize = icon("resize", "拖动调整字幕窗大小", () -> { });
-        resize.setOnTouchListener(gesture(true));
-        footer.addView(resize);
-        card.addView(footer, new LinearLayout.LayoutParams(-1, dp(42)));
+        card = new FrameLayout(activity); card.setElevation(dp(10)); card.setClipToOutline(true); card.setOnClickListener(v -> { });
+        if (Build.VERSION.SDK_INT >= 29) card.setForceDarkAllowed(false);
+        panel = LabUi.column(activity); card.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout header = LabUi.row(activity); header.setPadding(dp(5), 0, dp(5), 0);
+        ImageButton grip = icon("grip", "拖动字幕窗", () -> { }); grip.setPadding(dp(5), dp(8), dp(5), dp(8));
+        header.addView(grip, new LinearLayout.LayoutParams(dp(24), dp(32))); grip.setOnTouchListener(gesture(false));
+        chineseToggle = language("中", "显示或隐藏中文字幕", 1); originalToggle = language("原", "显示或隐藏原文字幕", 2);
+        header.addView(chineseToggle); header.addView(originalToggle); header.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
+        playback = icon("play", "播放视频", () -> { if (record == null || !LabPlayback.toggle(record.id)) LabUi.notice(activity, "当前播放器暂不支持播放控制，请使用视频原有控件"); });
+        playImage = playback.getDrawable(); pauseImage = icon("pause", "暂停视频", () -> { }).getDrawable();
+        header.addView(playback); header.addView(icon("tune", "字幕显示设置", this::settings));
+        header.addView(icon("more", "更多字幕操作", () -> LabUi.dialog(activity, "字幕")
+            .setMessage(hint.getText() + "\n" + clock.getText()).setPositiveButton("完整字幕资料", (d, which) -> { if (record != null) Lab.open(activity, "detail", record); }).setNegativeButton("关闭", null).show()));
+        header.addView(icon("close", "关闭当前视频的字幕窗", () -> { dismissedKey = sourceKey; hide(); dismissed.run(); }));
+        panel.addView(header, new LinearLayout.LayoutParams(-1, dp(36)));
+        body = LabUi.column(activity); body.setGravity(Gravity.CENTER_VERTICAL); body.setPadding(dp(16), dp(3), dp(16), dp(25));
+        chinese = LabUi.textExact(activity, "", 20, -1); original = LabUi.textExact(activity, "", 18, -1); original.setPadding(0, dp(9), 0, 0);
+        chinese.setTextIsSelectable(true); original.setTextIsSelectable(true); body.addView(chinese); body.addView(original);
+        panel.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        pager = LabUi.row(activity); pager.setGravity(Gravity.CENTER);
+        previous = icon("back", "上一屏字幕", () -> manualPage(-1)); nextPage = icon("back", "下一屏字幕", () -> manualPage(1)); nextPage.setRotation(180);
+        pageLabel = LabUi.textExact(activity, "", 10, -1); pager.addView(previous); pager.addView(pageLabel); pager.addView(nextPage);
+        panel.addView(pager, new LinearLayout.LayoutParams(-1, dp(32))); pager.setVisibility(View.GONE);
+        ImageButton resize = icon("resize", "拖动调整字幕宽度，高度自动适应", () -> { }); resize.setAlpha(.4f); resize.setPadding(dp(4), dp(4), dp(4), dp(4)); resize.setOnTouchListener(gesture(true));
+        card.addView(resize, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.BOTTOM | Gravity.RIGHT));
+        hint = LabUi.textExact(activity, "", 11, -1); clock = LabUi.textExact(activity, "", 11, -1);
     }
 
+    private void manualPage(int delta) { page = clamp(page + delta, 0, Math.max(0, pages.size() - 1)); layout(); }
+
     private ImageButton icon(String name, String label, Runnable action) {
-        ImageButton button = LabUi.icon(activity, name, label, action);
-        button.setPadding(dp(10), dp(10), dp(10), dp(10));
-        button.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        return button;
+        ImageButton button = LabUi.icon(activity, name, label, action); button.setMinimumWidth(0); button.setMinimumHeight(0);
+        button.setPadding(dp(7), dp(7), dp(7), dp(7)); button.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32))); buttons.add(button); return button;
     }
 
     private TextView language(String label, String description, int bit) {
-        TextView button = LabUi.text(activity, label, 13, 0xFFFFFFFF);
+        TextView button = LabUi.text(activity, label, 12, 0xFFFFFFFF);
         button.setGravity(Gravity.CENTER);
-        button.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(28)));
         button.setContentDescription(description);
         button.setFocusable(true);
         if (Build.VERSION.SDK_INT >= 26) button.setTooltipText(description);
@@ -170,7 +152,7 @@ final class LabSubtitleWindow {
             int mode = mode() ^ bit;
             if (mode == 0) { LabUi.notice(activity, "请至少保留一种字幕语言"); return; }
             preferences.edit().putInt("subtitle_mode", mode).apply();
-            style(); showCue();
+            style(); showCue(); layout();
         });
         return button;
     }
@@ -181,29 +163,21 @@ final class LabSubtitleWindow {
     }
 
     private void style() {
-        int nextMode = mode();
-        if (languageMode != nextMode) {
-            languageMode = nextMode;
-            chinese.setVisibility((languageMode & 1) != 0 ? View.VISIBLE : View.GONE);
-            original.setVisibility((languageMode & 2) != 0 ? View.VISIBLE : View.GONE);
-            languageStyle(chineseToggle, (languageMode & 1) != 0);
-            languageStyle(originalToggle, (languageMode & 2) != 0);
-        }
-        int nextFont = clamp(preferences.getInt("subtitle_font", 18), 12, 30);
-        if (font != nextFont) {
-            font = nextFont; chinese.setTextSize(font); original.setTextSize(Math.max(12, font - 2));
-        }
-        int nextOpacity = clamp(preferences.getInt("subtitle_opacity", 85), 35, 100);
-        if (opacity != nextOpacity) {
-            opacity = nextOpacity;
-            card.setBackground(LabUi.background(activity, ((opacity * 255 / 100) << 24) | 0x00111111, 16));
-        }
+        appearance = LabSubtitleAppearance.read(preferences); int nextMode = mode();
+        String key = nextMode + ":" + appearance.font + ":" + appearance.weight + ":" + appearance.background(LabUi.night(activity)) + ":" + appearance.foreground(LabUi.night(activity)) + ":" + activity.getResources().getConfiguration().fontScale;
+        if (styleKey.equals(key)) return; styleKey = key; languageMode = nextMode;
+        chinese.setVisibility((languageMode & 1) != 0 ? View.VISIBLE : View.GONE); original.setVisibility((languageMode & 2) != 0 ? View.VISIBLE : View.GONE);
+        LabSubtitleAppearance.type(chinese, appearance.font, appearance.weight); LabSubtitleAppearance.type(original, Math.max(12, appearance.font - 2), appearance.weight);
+        int ink = appearance.foreground(LabUi.night(activity)); chinese.setTextColor(ink); original.setTextColor(LabSubtitleTheme.alpha(ink, 72)); pageLabel.setTextColor(ink);
+        card.setBackground(LabUi.background(activity, appearance.background(LabUi.night(activity)), 16));
+        languageStyle(chineseToggle, (languageMode & 1) != 0); languageStyle(originalToggle, (languageMode & 2) != 0);
+        for (ImageButton button : buttons) button.setImageTintList(ColorStateList.valueOf(ink));
+        pageKey = "";
     }
 
     private void languageStyle(TextView button, boolean selected) {
-        button.setTextColor(selected ? 0xFFFFFFFF : 0xFF888888);
-        button.setBackground(LabUi.touch(activity, selected ? 0xFF414141 : 0, 8));
-        button.setSelected(selected);
+        int ink = appearance.foreground(LabUi.night(activity)); button.setTextColor(LabSubtitleTheme.alpha(ink, selected ? 100 : 50));
+        button.setBackground(LabUi.touch(activity, LabSubtitleTheme.alpha(ink, selected ? 12 : 0), 7)); button.setSelected(selected);
         button.setContentDescription((button == chineseToggle ? "中文字幕" : "原文字幕") + (selected ? "，已显示" : "，已隐藏"));
     }
 
@@ -221,7 +195,7 @@ final class LabSubtitleWindow {
             preferences.getBoolean("subtitle_hold_gaps", true));
         String translated = "", source = "", state;
         if (index >= 0) {
-            LabCue cue = displayed.get(index);
+            LabCue cue = displayed.get(index); cueStart = cue.startMs; cueEnd = cue.endMs;
             translated = cue.translation == null ? "" : cue.translation;
             source = cue.text == null ? "" : cue.text;
             if (translated.trim().isEmpty()) translated = "本段中文翻译待生成";
@@ -231,74 +205,25 @@ final class LabSubtitleWindow {
             source = "";
             state = record.error == null || record.error.isEmpty() ? "打开字幕资料以生成或重试" : "字幕尚未完成，请打开资料查看";
         } else {
-            translated = "此时段暂无字幕";
+            translated = "";
             source = "";
             state = record.transcriptionComplete ? "片段之间的停顿" : "字幕尚未完成";
         }
         if ((languageMode & 1) == 0 && source.isEmpty()) source = translated;
-        boolean changed = !translated.contentEquals(chinese.getText()) || !source.contentEquals(original.getText());
-        text(chinese, translated); text(original, source); text(hint, state);
-        if (changed) scroll.scrollTo(0, 0);
+        String nextKey = sourceKey + ":" + index + ":" + translated + ":" + source;
+        if (!nextKey.equals(cueKey)) { cueKey = nextKey; page = 0; timelinePage = -1; pageKey = ""; }
+        fullChinese = translated; fullOriginal = source; text(hint, state);
     }
 
-    private void settings() {
-        LinearLayout body = LabUi.column(activity);
-        body.setPadding(dp(22), dp(12), dp(22), dp(8));
-        RadioGroup segmentation = new RadioGroup(activity);
-        RadioButton sentence = new RadioButton(activity), original = new RadioButton(activity);
-        sentence.setId(View.generateViewId()); original.setId(View.generateViewId());
-        sentence.setText("优先完整句"); original.setText("原始分段");
-        sentence.setTextColor(LabUi.ink(activity)); original.setTextColor(LabUi.ink(activity));
-        segmentation.addView(sentence); segmentation.addView(original);
-        segmentation.check(LabSubtitleReading.preferred(activity) ? sentence.getId() : original.getId());
-        body.addView(segmentation);
-        TextView timing = LabUi.text(activity, "句内切分时间为估算，原始分段时间保留", 12, LabUi.ink(activity));
-        body.addView(timing);
-        CheckBox holdGaps = new CheckBox(activity);
-        holdGaps.setText("间隔保留上一句"); holdGaps.setTextColor(LabUi.ink(activity));
-        holdGaps.setChecked(preferences.getBoolean("subtitle_hold_gaps", true));
-        body.addView(holdGaps);
-        body.addView(LabUi.text(activity, "保留到下一句出现；关闭后仍会保留短间隔和暂停时的字幕", 12, LabUi.ink(activity)));
-        int initialFont = clamp(preferences.getInt("subtitle_font", 18), 12, 30);
-        int initialOpacity = clamp(preferences.getInt("subtitle_opacity", 85), 35, 100);
-        TextView fontLabel = LabUi.text(activity, "字号  " + initialFont, 14, LabUi.INK);
-        body.addView(fontLabel);
-        SeekBar fontBar = slider(18, initialFont - 12);
-        body.addView(fontBar, new LinearLayout.LayoutParams(-1, dp(44)));
-        TextView opacityLabel = LabUi.text(activity, "背景不透明度  " + initialOpacity + "%", 14, LabUi.INK);
-        body.addView(opacityLabel);
-        SeekBar opacityBar = slider(65, initialOpacity - 35);
-        body.addView(opacityBar, new LinearLayout.LayoutParams(-1, dp(44)));
-        fontBar.setOnSeekBarChangeListener(change(value -> text(fontLabel, "字号  " + (value + 12))));
-        opacityBar.setOnSeekBarChangeListener(change(value -> text(opacityLabel, "背景不透明度  " + (value + 35) + "%")));
-        android.app.AlertDialog dialog = LabUi.dialog(activity, "字幕显示")
-            .setView(body).setNegativeButton("取消", null).setPositiveButton("保存", (d, which) -> {
-                preferences.edit().putInt("subtitle_font", fontBar.getProgress() + 12)
-                    .putInt("subtitle_opacity", opacityBar.getProgress() + 35)
-                    .putBoolean("subtitle_hold_gaps", holdGaps.isChecked())
-                    .putString("subtitle_segmentation", segmentation.getCheckedRadioButtonId() == original.getId() ? "original" : "sentence").apply();
-                style(); showCue();
-            }).create();
-        dialog.show();
+    private void settings() { LabSubtitleAppearance.show(activity, () -> { style(); showCue(); layout(); Lab.refresh(activity); }); }
+
+    private int textHeight(TextView view, String value, int available) {
+        if (value.isEmpty()) return 0;
+        return StaticLayout.Builder.obtain(value, 0, value.length(), view.getPaint(), Math.max(1, available))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0, 1.5f).build().getHeight();
     }
 
-    private SeekBar slider(int maximum, int progress) {
-        SeekBar bar = new SeekBar(activity);
-        bar.setMax(maximum); bar.setProgress(progress);
-        bar.setProgressTintList(ColorStateList.valueOf(LabUi.ink(activity)));
-        bar.setThumbTintList(ColorStateList.valueOf(LabUi.ink(activity)));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.lineColor(activity)));
-        return bar;
-    }
-
-    private interface Progress { void changed(int progress); }
-    private SeekBar.OnSeekBarChangeListener change(Progress action) {
-        return new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) { action.changed(progress); }
-            @Override public void onStartTrackingTouch(SeekBar bar) { }
-            @Override public void onStopTrackingTouch(SeekBar bar) { }
-        };
-    }
+    private int pairHeight(String first, String second, int available) { return textHeight(chinese, first, available) + textHeight(original, second, available) + (!first.isEmpty() && !second.isEmpty() ? dp(9) : 0); }
 
     private View.OnTouchListener gesture(boolean resize) {
         return new View.OnTouchListener() {
@@ -317,8 +242,8 @@ final class LabSubtitleWindow {
                     int dx = Math.round(event.getRawX() - downX), dy = Math.round(event.getRawY() - downY);
                     if (!moved && Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
                     moved = true;
-                    if (resize) { width = oldWidth + dx; height = oldHeight + dy; }
-                    else { left = oldLeft + dx; top = oldTop + dy; }
+                    if (resize) { width = oldWidth + dx; }
+                    else { left = oldLeft + dx; bottom = host.getHeight() - oldTop - oldHeight - dy; }
                     layout();
                     return true;
                 }
@@ -339,16 +264,33 @@ final class LabSubtitleWindow {
         safeBounds(hostWidth, hostHeight);
         if (!geometryLoaded) {
             width = Math.round(normal("subtitle_w", Math.min(.92f, dp(420) / (float) hostWidth)) * hostWidth);
-            height = Math.round(normal("subtitle_h", Math.min(.4f, dp(238) / (float) hostHeight)) * hostHeight);
             left = Math.round(normal("subtitle_x", .04f) * hostWidth);
-            top = Math.round(normal("subtitle_y", .55f) * hostHeight);
+            bottom = Math.round(normal("subtitle_bottom", preferences.contains("subtitle_y") ? Math.max(0, 1 - normal("subtitle_y", .55f) - normal("subtitle_h", Math.min(.4f, dp(238) / (float) hostHeight))) : .28f) * hostHeight);
             geometryLoaded = true;
         }
         int availableWidth = Math.max(1, bounds.width()), availableHeight = Math.max(1, bounds.height());
         width = clamp(width, Math.min(dp(264), availableWidth), availableWidth);
-        height = clamp(height, Math.min(dp(180), availableHeight), availableHeight);
+        if (appearance == null) appearance = LabSubtitleAppearance.read(preferences);
+        int maxHeight = Math.min(dp(appearance.maxHeight), availableHeight), textWidth = Math.max(1, width - dp(32));
+        int minimumLine = pairHeight((languageMode & 1) == 0 ? "" : "字", (languageMode & 2) == 0 ? "" : "M", textWidth);
+        maxHeight = Math.min(availableHeight, Math.max(maxHeight, minimumLine + dp(98)));
+        final int capacity = Math.max(1, maxHeight - dp(98));
+        String key = fullChinese.length() + ":" + fullChinese + fullOriginal + ":" + textWidth + ":" + maxHeight + ":" + styleKey;
+        if (!key.equals(pageKey)) {
+            String zh = (languageMode & 1) != 0 ? fullChinese : "", en = (languageMode & 2) != 0 ? fullOriginal : "";
+            if (pairHeight(zh, en, textWidth) + dp(66) <= maxHeight) pages = Collections.singletonList(new String[]{zh, en});
+            else pages = LabSubtitlePages.split(zh, en, (first, second) -> pairHeight(first, second, textWidth) <= capacity);
+            pageKey = key; page = clamp(page, 0, pages.size() - 1);
+        }
+        int currentTimelinePage = pages.size() <= 1 || cueEnd <= cueStart ? 0 : clamp((int)((Math.max(0, position - cueStart) * pages.size()) / (cueEnd - cueStart)), 0, pages.size() - 1);
+        if (currentTimelinePage != timelinePage) { page = currentTimelinePage; timelinePage = currentTimelinePage; }
+        String[] pair = pages.get(page); text(chinese, pair[0]); text(original, pair[1]);
+        chinese.setVisibility(pair[0].isEmpty() ? View.GONE : View.VISIBLE); original.setVisibility(pair[1].isEmpty() ? View.GONE : View.VISIBLE);
+        original.setPadding(0, !pair[0].isEmpty() && !pair[1].isEmpty() ? dp(9) : 0, 0, 0);
+        pager.setVisibility(pages.size() > 1 ? View.VISIBLE : View.GONE); previous.setEnabled(page > 0); nextPage.setEnabled(page + 1 < pages.size()); text(pageLabel, (page + 1) + " / " + pages.size());
+        height = clamp(pairHeight(pair[0], pair[1], textWidth) + dp(pages.size() > 1 ? 98 : 66), Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
         left = clamp(left, bounds.left, bounds.right - width);
-        top = clamp(top, bounds.top, bounds.bottom - height);
+        bottom = clamp(bottom, hostHeight - bounds.bottom, hostHeight - bounds.top - height); top = hostHeight - bottom - height;
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) card.getLayoutParams();
         if (params.width != width || params.height != height || params.leftMargin != left || params.topMargin != top) {
             params.width = width; params.height = height; params.leftMargin = left; params.topMargin = top;
@@ -398,7 +340,7 @@ final class LabSubtitleWindow {
         preferences.edit().putFloat("subtitle_x", left / (float) host.getWidth())
             .putFloat("subtitle_y", top / (float) host.getHeight())
             .putFloat("subtitle_w", width / (float) host.getWidth())
-            .putFloat("subtitle_h", height / (float) host.getHeight()).apply();
+            .putFloat("subtitle_bottom", bottom / (float) host.getHeight()).apply();
     }
 
     private static void text(TextView view, String value) {

@@ -43,6 +43,7 @@ final class LabSummaryWindow {
     private boolean closed,loading,reload,lastVisual,readError;
     private int left,top,width,height;
     private long revision;
+    private String answerTiming="";
     private android.app.AlertDialog confirmation;
 
     private LabSummaryWindow(Activity a,LabRecord r,boolean playback,boolean visual) {
@@ -161,7 +162,10 @@ final class LabSummaryWindow {
         boolean busy=LabJobs.busy(record),selectedVisual=lastVisual?!record.visualSummary.isEmpty():record.summary.isEmpty()&&!record.visualSummary.isEmpty();
         String text=selectedVisual?record.visualSummary:record.summary;
         if(text.isEmpty())text=busy?"正在处理视频，解读完成后会显示在这里。":"尚无已保存的解读。点击右上角生成。";
-        if(!text.contentEquals(answer.getText()))answer.setText(text);
+        String timing=LabSubtitleReading.fingerprint(record.cues)+":"+record.durationMs;
+        if(!text.contentEquals(answer.getText())||!timing.equals(answerTiming)){
+            LabSummaryText.bind(answer,record,text,this::seek);answerTiming=timing;
+        }
         answer.setTextSize(LabBubbleAppearance.summaryFont(activity));copy.setVisibility(hasSummary(record)?View.VISIBLE:View.GONE);
         String job=LabJobs.status(record);
         boolean failed=!busy&&(readError||!record.error.isEmpty()||(!job.isEmpty()&&!"已完成".equals(job)));
@@ -175,6 +179,14 @@ final class LabSummaryWindow {
     private String displayedSummary() {
         boolean visual=lastVisual?!record.visualSummary.isEmpty():record.summary.isEmpty()&&!record.visualSummary.isEmpty();
         return visual?record.visualSummary:record.summary;
+    }
+    private void seek(long positionMs) {
+        if(!valid()){LabUi.notice(activity,"视频或账号已切换，请重新打开总结");return;}
+        if(activity instanceof LabActivity){((LabActivity)activity).seekSummary(scope,id,positionMs);return;}
+        if(!id.equals(LabPlayback.id())||!LabPlayback.visible(activity)){
+            LabUi.notice(activity,"请先打开这条视频或在资料页使用离线播放");return;
+        }
+        if(!LabPlayback.seek(id,positionMs))LabUi.notice(activity,"当前视频暂时无法跳转，请稍后重试");
     }
     private void load() {
         if(!valid()){close();return;}

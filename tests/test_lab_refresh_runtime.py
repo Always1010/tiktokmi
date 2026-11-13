@@ -24,14 +24,15 @@ class LabRefreshRuntimeTest(unittest.TestCase):
 public class LabActivity extends Context{
  String page="library",scope="one",recordId="",answer="";int generation,paints,apiChecks;boolean resumed=true,loading,reloadPending,recordBuilt,autoSummary,waitingForSubtitles,visual;
  LabRecord record;File playerFile;List<LabRecord> records=new ArrayList<>();Set<String> offline=new LinkedHashSet<>();
- List<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();Box cards=new Box();
+ List<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();Box cards=new Box();LabLibraryPlayer libraryPlayer;
  boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
  Text summaryHint=new Text();static class Text{String value;void setText(String s){value=s;}}
  Object label(String s){return s;}void paintTags(){}void paintCards(){paints++;}void paintRecord(){paints++;if(page.equals("ai"))paintSummary();}
  void renderVideo(File f){playerFile=f;}void fail(String s){LabUi.notice(this,s);}
- void retranslate(){}void renderAnswer(String s){answer=s;}void runAi(Runnable action){apiChecks++;action.run();}void showRecordDialog(LabUi.Dialog dialog){LabUi.open=dialog;}
+ String generationState(boolean visual){return "";}void retranslate(){}void renderAnswer(String s){answer=s;}void runAi(Runnable action){apiChecks++;action.run();}void showRecordDialog(LabUi.Dialog dialog){LabUi.open=dialog;}
  void build(){generation++;loading=false;reloadPending=false;record=null;if(page.equals("library"))loadLibrary();else loadRecord(true);}
- static class Box{void removeAllViews(){}void addView(Object v){}}
+ static class Box{void setVisibility(int v){}void removeAllViews(){}void addView(Object v){}}
+ static class View{static final int VISIBLE=0;}static class LabLibraryPlayer{void refresh(){}}
 ''' + methods + r'''
  static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
  public static void main(String[] args){

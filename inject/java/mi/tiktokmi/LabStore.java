@@ -100,6 +100,51 @@ final class LabStore {
         }
     }
 
+    static boolean hasCover(Context context, LabRecord record) {
+        synchronized (LOCK) {
+            try {
+                File file = child(recordDirectory(context, record.scope, record.id, false), "cover.jpg");
+                return file.isFile() && file.length() > 0 && file.length() <= 2 * 1024 * 1024;
+            } catch (Exception ignored) { return false; }
+        }
+    }
+
+    static byte[] cover(Context context, LabRecord record) {
+        synchronized (LOCK) {
+            try {
+                File file = child(recordDirectory(context, record.scope, record.id, false), "cover.jpg");
+                if (!file.isFile() || file.length() == 0 || file.length() > 2 * 1024 * 1024) return null;
+                try (FileInputStream input = new FileInputStream(file); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[8192];
+                    for (int n; (n = input.read(buffer)) != -1;) {
+                        if (output.size() + n > 2 * 1024 * 1024) return null;
+                        output.write(buffer, 0, n);
+                    }
+                    return output.toByteArray();
+                }
+            } catch (Exception ignored) { return null; }
+        }
+    }
+
+    static boolean saveCover(Context context, LabRecord record, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > 2 * 1024 * 1024) return false;
+        synchronized (LOCK) {
+            try {
+                File directory = recordDirectory(context, record.scope, record.id, false);
+                if (read(directory, record.scope, record.id) == null) return false;
+                atomicWrite(child(directory, "cover.jpg"), bytes);
+                return true;
+            } catch (Exception ignored) { return false; }
+        }
+    }
+
+    static File existingVideo(Context context, LabRecord record) {
+        synchronized (LOCK) {
+            try { return child(recordDirectory(context, record.scope, record.id, false), "video.mp4"); }
+            catch (Exception e) { return null; }
+        }
+    }
+
     static boolean offline(Context context, LabRecord record) {
         synchronized (LOCK) {
             try {

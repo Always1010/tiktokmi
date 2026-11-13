@@ -160,6 +160,7 @@ final class LabUi {
         private final String kind;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Bitmap bitmap;
+        private ColorFilter colorFilter;
         Glyph(String name) {
             kind = name; String encoded = Icons.PNG.get(name); Bitmap loaded = null;
             if (encoded != null) try {
@@ -173,8 +174,8 @@ final class LabUi {
             int count = c.save(); c.translate(getBounds().left, getBounds().top);
             c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
             if (bitmap != null) {
-                p.setColorFilter(new android.graphics.PorterDuffColorFilter(PINK, android.graphics.PorterDuff.Mode.SRC_IN));
-                c.drawBitmap(bitmap, null, new RectF(0, 0, 24, 24), p); p.setColorFilter(null);
+                p.setColorFilter(colorFilter != null ? colorFilter : new android.graphics.PorterDuffColorFilter(PINK, android.graphics.PorterDuff.Mode.SRC_IN));
+                c.drawBitmap(bitmap, null, new RectF(0, 0, 24, 24), p); p.setColorFilter(colorFilter);
             } else {
                 p.setStyle(Paint.Style.STROKE);
                 if (kind.equals("close")) { c.drawLine(6,6,18,18,p); c.drawLine(18,6,6,18,p); }
@@ -198,6 +199,8 @@ final class LabUi {
                 else if (kind.equals("delete")) { path(c,new float[]{3,6,21,6});path(c,new float[]{9,6,9,3,15,3,15,6});path(c,new float[]{5,6,6,21,18,21,19,6});c.drawLine(10,10,10,17,p);c.drawLine(14,10,14,17,p); }
                 else if (kind.equals("chat")) { path(c,new float[]{3,4,21,4,21,17,10,17,4,21,4,17,3,17,3,4});c.drawLine(7,9,17,9,p);c.drawLine(7,13,14,13,p); }
                 else if (kind.equals("send")) { path(c,new float[]{3,3,21,12,3,21,7,12,3,3}); c.drawLine(7,12,21,12,p); }
+                else if (kind.equals("grid")) { c.drawRect(3,3,10,10,p); c.drawRect(14,3,21,10,p); c.drawRect(3,14,10,21,p); c.drawRect(14,14,21,21,p); }
+                else if (kind.equals("list")) { c.drawLine(4,6,6,6,p); c.drawLine(10,6,21,6,p); c.drawLine(4,12,6,12,p); c.drawLine(10,12,21,12,p); c.drawLine(4,18,6,18,p); c.drawLine(10,18,21,18,p); }
                 else if (kind.equals("downloaded")) { c.drawLine(12,3,12,15,p); path(c,new float[]{7,11,12,16,17,11}); path(c,new float[]{4,17,4,21,20,21,20,17}); }
                 else if (kind.equals("storage")) { c.drawRoundRect(new RectF(3,5,21,20),2,2,p);c.drawLine(3,14,21,14,p);c.drawCircle(7,17,0.6f,p); }
             }
@@ -205,7 +208,7 @@ final class LabUi {
         }
         private void path(Canvas c, float[] points) { Path line = new Path(); line.moveTo(points[0],points[1]); for(int i=2;i<points.length;i+=2)line.lineTo(points[i],points[i+1]); c.drawPath(line,p); }
         @Override public void setAlpha(int alpha) { p.setAlpha(alpha); invalidateSelf(); }
-        @Override public void setColorFilter(ColorFilter filter) { p.setColorFilter(filter); }
+        @Override public void setColorFilter(ColorFilter filter) { colorFilter = filter; p.setColorFilter(filter); invalidateSelf(); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return 24; }
         @Override public int getIntrinsicHeight() { return 24; }

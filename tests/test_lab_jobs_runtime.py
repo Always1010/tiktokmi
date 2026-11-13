@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''package mi.tiktokmi;
 import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
 public class Test {
- static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="",expectedCredential="test-key",requestedAuthorization="";static boolean sentenceMode,failSentenceSecond,cancelSentence,changeSentenceSource;static int sentenceCalls;
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="",requestedReasoning="",requestedVerbosity="",requestedQuestion="",expectedCredential="test-key",requestedAuthorization="";static int requestedBudget;static boolean sentenceMode,failSentenceSecond,cancelSentence,changeSentenceSource;static int sentenceCalls;static int longWhisperCalls,failLongPart;static boolean silentPart,allSilent;
  static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
  static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
  static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
@@ -35,6 +35,7 @@ public class Test {
     check(!body.contains("name=\"language\""),"source language is automatic");
     if(timed){
      whisper++;check(body.contains("verbose_json")&&body.contains("name=\"timestamp_granularities[]\"")&&body.contains("segment"),"Whisper segment request fields");
+     if(LabAudio.longAudio){longWhisperCalls++;if(longWhisperCalls==failLongPart){code=503;result="{}";return code;}if(allSilent||(silentPart&&longWhisperCalls==2)){code=200;result=new JSONObject().put("text","").put("segments",new JSONArray()).toString();return code;}}
      if(failWhisper){failWhisper=false;code=503;result="{}";return code;}
      JSONObject transcript=new JSONObject().put("text","hello world").put("segments",new JSONArray().put(new JSONObject().put("start",0.2).put("end",2).put("text","hello")).put(new JSONObject().put("start",3).put("end",badWhisper?25:5).put("text","world")));
      result=transcript.toString();code=200;return code;
@@ -44,7 +45,7 @@ public class Test {
     code=200;result=new JSONObject().put("text",speechChunks==1?"hello":"world").toString();return code;
    }
    JSONObject request=new JSONObject(posted.toString("UTF-8"));check(Boolean.FALSE.equals(request.get("store")),"responses must disable storage");
-   if(request.optJSONObject("text")!=null&&sentenceMode){
+   if(request.optJSONObject("text")!=null&&request.getJSONObject("text").optJSONObject("format")!=null&&sentenceMode){
     translation++;sentenceCalls++;
     JSONObject payload=new JSONObject(request.getJSONArray("input").getJSONObject(0).getString("content"));
     JSONArray entries=payload.getJSONArray("entries"),neighbor=payload.getJSONArray("context");
@@ -58,8 +59,8 @@ public class Test {
     }
     result=output(new JSONObject().put("cues",translated).toString()).toString();
    }
-   else if(request.optJSONObject("text")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
-   else{analysis++;requestedModel=request.getString("model");check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
+   else if(request.optJSONObject("text")!=null&&request.getJSONObject("text").optJSONObject("format")!=null){translation++;if(failTranslation){failTranslation=false;code=503;result="{}";return code;}check(request.getJSONObject("text").getJSONObject("format").get("strict").equals(true),"strict translation schema");result=output("{\"cues\":[{\"id\":0,\"translation\":\"你好\"},{\"id\":1,\"translation\":\"世界\"}]}").toString();}
+   else{analysis++;requestedModel=request.getString("model");requestedReasoning=request.optJSONObject("reasoning")==null?"":request.getJSONObject("reasoning").optString("effort","");requestedVerbosity=request.optJSONObject("text")==null?"":request.getJSONObject("text").optString("verbosity","");requestedBudget=request.optInt("max_output_tokens",0);requestedQuestion=request.toString();check(request.toString().contains("\"type\":\"input_image\"")==expectImages,"only opted-in requests send screenshots");LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
    code=200;return code;
   }catch(Exception e){throw new IOException(e);}}
   public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(url.getHost().equals("cdn.example")?new byte[]{1}:result.getBytes("UTF-8"));}
@@ -116,8 +117,13 @@ public class Test {
   for(String bad:new String[]{"{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":3,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":8,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"}]}","{\"cues\":[{\"id\":\"3\",\"translation\":\"甲\"},{\"id\":7,\"translation\":\"乙\"}]}"}){
    try{LabOpenAi.parseTranslations(new JSONObject(bad),expected);throw new AssertionError("accepted mismatched IDs");}catch(LabJobs.Failure good){}
   }
-  activeId="video";LabConfig.answerModel="first-model";LabAudio.switchModel=true;expectImages=true;int beforeModel=analysis;
+  activeId="video";LabConfig.answerModel="first-model";
+  LabAiConfig.Snapshot options=LabAiConfig.load(context);options.summary=options.general.copy();options.summary.reasoning="high";options.summary.verbosity="low";options.summary.maxOutputTokens=8123;options.prompts.summary="captured prompt";options.prompts.visual="captured prompt with frames";LabConfig.configJson=options.json().toString();LabAudio.switchModel=true;expectImages=true;int beforeModel=analysis;
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+1&&requestedModel.equals("first-model"),"explicit regeneration captures the model before extracting frames");
+  check(requestedReasoning.equals("high")&&requestedVerbosity.equals("low")&&requestedBudget==8123&&requestedQuestion.contains("captured prompt"),"job captures prompts and parameters before frame extraction changes settings");
+  LabRecord generated=LabStore.get(context,snap.scope,snap.id);String oldGeneration=generated.visualGeneration;
+  check(!oldGeneration.isEmpty()&&new JSONObject(oldGeneration).getString("model").equals("first-model")&&new JSONObject(generated.lastGeneration).getString("status").equals("completed"),"matching generation config is archived with successful result");
+  LabConfig.configJson="";
   LabAudio.switchModel=false;LabJobs.summarize(context,snap,true);done(snap);check(analysis==beforeModel+1,"changing the model does not invalidate a saved result");
   LabRecord otherEntry=new LabRecord();otherEntry.scope=snap.scope;otherEntry.id=snap.id;otherEntry.title="Updated title";otherEntry.sources.add("https://cdn.example/new-address.mp4");
   int oldSpeech=speech,oldTranslation=translation,oldFrames=LabAudio.frameCalls;LabConfig.keyAvailable=false;
@@ -127,6 +133,7 @@ public class Test {
   check(LabStore.get(context,snap.scope,snap.id).sources.equals(otherEntry.sources),"a new entry refreshes download URLs without replacing saved results");
   LabConfig.keyAvailable=true;failAnalysis=true;
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+2&&LabStore.get(context,snap.scope,snap.id).visualSummary.equals("saved answer")&&!LabJobs.status(snap).equals("已完成"),"failed explicit regeneration preserves the saved summary");
+  check(LabStore.get(context,snap.scope,snap.id).visualGeneration.equals(oldGeneration)&&new JSONObject(LabStore.get(context,snap.scope,snap.id).lastGeneration).getString("status").equals("http_error"),"failed regeneration retains old result config and publishes failure diagnostics separately");
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+3&&requestedModel.equals("second-model")&&LabJobs.status(snap).equals("已完成"),"explicit retry uses the new model and reuses subtitles");expectImages=false;
   java.lang.reflect.Field executorField=LabJobs.class.getDeclaredField("WORKERS");executorField.setAccessible(true);
   java.util.concurrent.ThreadPoolExecutor executor=(java.util.concurrent.ThreadPoolExecutor)executorField.get(null);
@@ -165,6 +172,22 @@ public class Test {
   check(changedSentence.cues.get(0).text.equals("Changed source.")&&!changedSentence.error.isEmpty()&&!changedSentence.sentenceSourceHash.equals(LabSubtitleReading.fingerprint(changedSentence.cues)),"late translation cannot attach to changed source");
   sentenceMode=false;LabConfig.sentence=false;
 
+  LabAudio.longAudio=true;LabConfig.selected="whisper-1";sentenceMode=true;LabRecord longVideo=video("long-video");longWhisperCalls=0;failLongPart=2;
+  LabJobs.generate(context,longVideo);done(longVideo);LabRecord longFailed=LabStore.get(context,longVideo.scope,longVideo.id);
+  check(longWhisperCalls==2&&!longFailed.transcriptionComplete&&longFailed.cues.isEmpty(),"later upload failure never publishes an incomplete long transcript");
+  check(!new File(LabStore.work(context,longVideo),"whole-0.wav").exists()&&!new File(LabStore.work(context,longVideo),"whole-1.wav").exists(),"failed uploads clean their assembled WAVs");
+  longWhisperCalls=0;failLongPart=0;LabJobs.generate(context,longVideo);done(longVideo);LabRecord longDone=LabStore.get(context,longVideo.scope,longVideo.id);
+  check(longWhisperCalls==2&&longDone.bilingualComplete()&&longDone.cues.size()==4,"long video transcribes and translates all upload parts");
+  check(longDone.cues.get(2).id==2&&longDone.cues.get(2).startMs==781700&&longDone.cues.get(3).endMs==786500,"merged subtitles have unique IDs and original late-part timing");
+  JSONObject late=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",610).put("end",620).put("text","late speech")));
+  check(LabOpenAi.parseSegments(late,900000,780000).get(0).startMs==1510000,"segment validation accepts speech after ten minutes");
+  silentPart=true;longWhisperCalls=0;LabRecord withSilence=video("long-silence");LabJobs.generate(context,withSilence);done(withSilence);
+  check(LabStore.get(context,withSilence.scope,withSilence.id).bilingualComplete(),"silent upload parts do not reject speech elsewhere in a long video");
+  allSilent=true;longWhisperCalls=0;LabRecord emptyVideo=video("long-empty");LabJobs.generate(context,emptyVideo);done(emptyVideo);LabRecord emptyDone=LabStore.get(context,emptyVideo.scope,emptyVideo.id);
+  check(!emptyDone.transcriptionComplete&&emptyDone.cues.isEmpty()&&emptyDone.error.contains("未识别"),"a wholly silent track remains a clear no-speech failure");
+  silentPart=false;allSilent=false;
+  LabAudio.longAudio=false;sentenceMode=false;
+
   cancellationDuringAttach();
  }
 }'''
@@ -174,6 +197,7 @@ class LabJobsRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_shared_subtitle_pipeline_retry_and_response_validation(self):
         json_object = JSON_OBJECT.replace("public JSONObject(){}", '''public Object get(String k){return data.get(k);}public JSONObject optJSONObject(String k){Object v=data.get(k);return v instanceof JSONObject?(JSONObject)v:null;}public JSONObject getJSONObject(String k){return (JSONObject)data.get(k);}public JSONArray getJSONArray(String k){return (JSONArray)data.get(k);}public String optString(String k){return optString(k,"");}public JSONObject(){}''')
+        json_object = json_object.replace("public JSONObject(){}", "public Object opt(String k){return data.get(k);}public boolean has(String k){return data.containsKey(k);}public java.util.Iterator<String> keys(){return data.keySet().iterator();}public Object remove(String k){return data.remove(k);}public int length(){return data.size();}public JSONObject(){}")
         json_object = json_object.replace("return Long.valueOf(token);", "if(token.indexOf('.')>=0)return Double.valueOf(token);return Long.valueOf(token);")
         json_array = JSON_ARRAY.replace("final List<Object>", "public Object get(int i){return data.get(i);}public JSONObject getJSONObject(int i){return (JSONObject)data.get(i);}final List<Object>")
         sources = {
@@ -182,21 +206,22 @@ class LabJobsRuntimeTest(unittest.TestCase):
             "android/content/Context.java": """package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public Context getApplicationContext(){return this;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}""",
             "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
             "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper l){}public void post(Runnable r){r.run();}}",
-            "android/content/SharedPreferences.java": "package android.content;public class SharedPreferences{public boolean getBoolean(String k,boolean d){return mi.tiktokmi.TestConfig.sentence();}public String getString(String k,String d){return d;}}",
-            "mi/tiktokmi/TestConfig.java": "package mi.tiktokmi;public class TestConfig{public static boolean sentence(){return LabConfig.sentence;}}",
-            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean sentence=false;static android.content.SharedPreferences prefs(android.content.Context c){return new android.content.SharedPreferences();}static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\",secret=\"test-key\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return secret;}static String model(android.content.Context c){return answerModel;}}",
+            "android/content/SharedPreferences.java": "package android.content;public class SharedPreferences{public boolean getBoolean(String k,boolean d){return mi.tiktokmi.TestConfig.sentence();}public String getString(String k,String d){return mi.tiktokmi.TestConfig.option(k,d);}public Editor edit(){return new Editor();}public class Editor{public Editor putString(String k,String v){return this;}public boolean commit(){return true;}}}",
+            "mi/tiktokmi/TestConfig.java": "package mi.tiktokmi;public class TestConfig{public static boolean sentence(){return LabConfig.sentence;}public static String option(String k,String d){return k.equals(\"ai_config_v1\")?LabConfig.configJson:d;}}",
+            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static String configJson=\"\";static boolean sentence=false;static android.content.SharedPreferences prefs(android.content.Context c){return new android.content.SharedPreferences();}static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\",secret=\"test-key\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return secret;}static String model(android.content.Context c){return answerModel;}}",
             "mi/tiktokmi/LabAudio.java": """package mi.tiktokmi;import java.io.*;import java.util.*;import org.json.*;class LabAudio{
              static class Chunk{int id;long startMs,endMs;File file;Chunk(int id,File f){this.id=id;startMs=750+id*10000;endMs=startMs+10000;file=f;}}
              static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}
              static Audio decode(File f,File work,LabJobs.Control ctl)throws Exception{File wav=new File(work,"test.wav");try(FileOutputStream out=new FileOutputStream(wav)){out.write(new byte[100]);}return new Audio(wav);}
-             static File fullWav(Audio audio,File work,LabJobs.Control ctl)throws Exception{File f=new File(work,"whole.wav");try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(640044);}return f;}
+             static boolean longAudio;
+             static List<Chunk> whisperParts(Audio audio,File work,LabJobs.Control ctl)throws Exception{List<Chunk> parts=new ArrayList<>();for(int i=0;i<(longAudio?2:1);i++){File f=new File(work,"whole-"+i+".wav");try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(640044);}Chunk part=new Chunk(i,f);part.startMs=longAudio?1500+i*780000L:750;part.endMs=part.startMs+20000;parts.add(part);}return parts;}
              static int frameCalls;static boolean switchModel;
-             static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;if(switchModel)LabConfig.answerModel="second-model";return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
+             static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;if(switchModel){LabConfig.answerModel="second-model";LabAiConfig.Snapshot changed=LabAiConfig.defaults("second-model");changed.prompts.summary="later prompt";LabConfig.configJson=changed.json().toString();}return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
              static byte[] read(File f,int max)throws IOException{return java.nio.file.Files.readAllBytes(f.toPath());}
             }""",
             "mi/tiktokmi/Test.java": HARNESS,
         }
-        for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi", "LabSubtitleReading"):
+        for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi", "LabSubtitleReading", "LabAiConfig", "LabModels"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
