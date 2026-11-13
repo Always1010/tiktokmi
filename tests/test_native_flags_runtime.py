@@ -26,6 +26,78 @@ class NativeFlagsTests(unittest.TestCase):
    self.assertEqual(0,accent.get('TuxIconView->setTintColor(I)V',0))
    self.assertIn('Heart;->setTintColor(Lcom/bytedance/tux/icon/TuxIconView;I)V',changed)
    self.assertNotIn('Accent;->setTintColor',changed)
+ def test_background_preference_reads_are_scoped_and_idempotent(self):
+  code='''.class public final LX/RenamedBackgroundSettings;
+.super Ljava/lang/Object;
+.method public static enabled(Lcom/bytedance/keva/Keva;)Z
+ .registers 3
+ const-string v0, "long_term_bg_play_enable"
+ const/4 v1, 0x0
+ invoke-virtual {p0, v0, v1}, Lcom/bytedance/keva/Keva;->getBoolean(Ljava/lang/String;Z)Z
+ move-result v1
+ return v1
+.end method
+.method public static managerEnabled(Lcom/bytedance/keva/Keva;Ljava/lang/String;Z)Z
+ .registers 3
+ invoke-virtual/range {p0 .. p2}, Lcom/bytedance/keva/Keva;->getBoolean(Ljava/lang/String;Z)Z
+ move-result p0
+ return p0
+.end method
+'''
+  with tempfile.TemporaryDirectory() as folder:
+   native=pathlib.Path(folder)/'native.smali';native.write_text(code)
+   unrelated=pathlib.Path(folder)/'other.smali';other=code.replace('long_term_bg_play_enable','other_preference');unrelated.write_text(other)
+   counts=dexpatch.rewrite_anchored(folder)
+   self.assertEqual(2,counts[dexpatch.BACKGROUND_LABEL])
+   changed=native.read_text()
+   target='Lmi/tiktokmi/BackgroundPlayback;->getBoolean(Lcom/bytedance/keva/Keva;Ljava/lang/String;Z)Z'
+   self.assertIn('invoke-static {p0, v0, v1}, '+target,changed)
+   self.assertIn('invoke-static/range {p0 .. p2}, '+target,changed)
+   self.assertEqual(other,unrelated.read_text())
+   self.assertEqual({},dexpatch.rewrite_anchored(folder))
+   self.assertIn(target,dexpatch.rewrite_targets())
+ def test_live_background_mode_and_non_resuming_stop_bridge(self):
+  mode='''.class public final LX/08gb;
+.super Ljava/lang/Object;
+.method public static LIZ()I
+ .registers 1
+ sget-object v0, LX/08gb;->LIZ:LX/01SE;
+ invoke-interface {v0}, LX/01SE;->getValue()Ljava/lang/Object;
+ move-result-object v0
+ check-cast v0, Ljava/lang/Number;
+ invoke-virtual {v0}, Ljava/lang/Number;->intValue()I
+ move-result v0
+ return v0
+.end method
+'''
+  service='.class public final '+dexpatch.BACKGROUND_SERVICE+'\n.super Ljava/lang/Object;\n'
+  manager='''.class public final LX/1KNj;
+.super Ljava/lang/Object;
+.field public static volatile LJIIL:LX/1KNj;
+.method public final LIZIZ()V
+ .registers 1
+ return-void
+.end method
+'''
+  with tempfile.TemporaryDirectory() as folder:
+   room=pathlib.Path(folder)
+   (room/'X').mkdir()
+   gate=room/'X/08gb.smali';gate.write_text(mode)
+   native=room/'com/ss/android/ugc/aweme/backgroundplay/service/BackgroundPlayServiceImpl.smali'
+   native.parent.mkdir(parents=True);native.write_text(service)
+   (room/'X/1KNj.smali').write_text(manager)
+   counts=dexpatch.rewrite_background_switch(folder)
+   self.assertEqual({dexpatch.BACKGROUND_MODE_LABEL:1,dexpatch.BACKGROUND_STOP_LABEL:1},counts)
+   changed=gate.read_text()
+   self.assertLess(changed.index('->intValue()I'),changed.index('BackgroundPlayback;->mode(I)I'))
+   stop=native.read_text()
+   self.assertIn('if-eqz v0, :margyt_bg_done',stop)
+   self.assertIn('const/4 v1, 0x0\n    invoke-static {v1}, '+dexpatch.BACKGROUND_MEDIA_STOP,stop)
+   self.assertLess(stop.index(dexpatch.BACKGROUND_MEDIA_STOP),stop.index(dexpatch.BACKGROUND_MANAGER+'->LIZIZ()V'))
+   self.assertEqual({},dexpatch.rewrite_background_switch(folder))
+   native.write_text(service);(room/'X/1KNj.smali').write_text(manager.replace('LIZIZ()V','renamed()V'))
+   with self.assertRaisesRegex(RuntimeError,'teardown has moved'):
+    dexpatch.rewrite_background_switch(folder)
  @unittest.skipUnless(shutil.which('javac'),'JDK required')
  def test_the_table_of_answers_follows_the_switches(self):
   sources={
@@ -39,6 +111,12 @@ class NativeFlagsTests(unittest.TestCase):
    'mi/tiktokmi/Diary.java':'package mi.tiktokmi;class Diary {static void note(String line){}static void detail(String line){}}',
    'mi/tiktokmi/FlagGuard.java':'package mi.tiktokmi;class FlagGuard {static boolean allows(){return true;}static void again(){}}',
    'mi/tiktokmi/Flags.java':(ROOT/'inject/java/mi/tiktokmi/Flags.java').read_text(encoding='utf-8'),
+   'mi/tiktokmi/BackgroundPlayback.java':(ROOT/'inject/java/mi/tiktokmi/BackgroundPlayback.java').read_text(encoding='utf-8'),
+   'com/bytedance/keva/Keva.java':(ROOT/'inject/stubs/com/bytedance/keva/Keva.java').read_text(encoding='utf-8'),
+   'mi/tiktokmi/Version.java':'package mi.tiktokmi;class Version{static boolean LITE=false;}',
+   'android/os/Looper.java':'package android.os;public class Looper{static final Looper MAIN=new Looper();public static boolean main=true;public static Looper getMainLooper(){return MAIN;}public static Looper myLooper(){return main?MAIN:null;}}',
+   'android/os/Handler.java':'package android.os;public class Handler{public static java.util.List<Runnable> queue=new java.util.ArrayList<>();public Handler(Looper l){}public boolean post(Runnable r){queue.add(r);return true;}public static void drain(){Looper.main=true;for(Runnable r:new java.util.ArrayList<Runnable>(queue))r.run();queue.clear();}}',
+   'com/ss/android/ugc/aweme/backgroundplay/service/BackgroundPlayServiceImpl.java':'package com.ss.android.ugc.aweme.backgroundplay.service;public class BackgroundPlayServiceImpl{public static int stops;public static void margytStopBackground(){stops++;}}',
    'mi/tiktokmi/FlagHarness.java':"""package mi.tiktokmi;import android.content.*;import java.util.*;public class FlagHarness {
     static class Prefs implements SharedPreferences,SharedPreferences.Editor {Map<String,Object> values=new HashMap<>();public boolean getBoolean(String k,boolean d){return values.containsKey(k)?(Boolean)values.get(k):d;}public int getInt(String k,int d){return values.containsKey(k)?(Integer)values.get(k):d;}public Map<String,?> getAll(){return new HashMap<String,Object>(values);}public Editor edit(){return this;}public Editor putBoolean(String k,boolean v){values.put(k,v);return this;}public Editor putInt(String k,int v){values.put(k,v);return this;}public Editor putLong(String k,long v){values.put(k,v);return this;}public Editor putFloat(String k,float v){values.put(k,v);return this;}public Editor putString(String k,String v){values.put(k,v);return this;}public Editor remove(String k){values.remove(k);return this;}public Editor clear(){values.clear();return this;}public void apply(){}}
     static void check(boolean v,String what){if(!v)throw new AssertionError(what);}
@@ -47,6 +125,35 @@ class NativeFlagsTests(unittest.TestCase):
      check(Flags.forcedInt("audio_comment_publish")==1,"voice comments are on until switched off");
      Flags.set(Flags.KEY_VOICE,false);check(Flags.forcedInt("audio_comment_publish")==1,"and stay on: only the new profile is a choice now");
      check(Flags.forcedInt("unrelated")==null&&Flags.forcedBoolean("unrelated")==null,"a flag nobody named is TikTok's");
+     check(!Flags.isOn(Flags.KEY_BACKGROUND)&&Flags.forcedInt("background_play_enable")==null,"background playback is opt-in; off preserves the native experiment");
+     check(BackgroundPlayback.mode(1)==1&&BackgroundPlayback.mode(0)==0,"off preserves the cached native mode");
+     final int[] reads={0};
+     com.bytedance.keva.Keva nativePrefs=new com.bytedance.keva.Keva(){public boolean getBoolean(String key,boolean fallback){reads[0]++;return fallback;}};
+     check(!BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",false),"off preserves a native opt-out");
+     check(BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",true),"off preserves a native opt-in");
+     Flags.set(Flags.KEY_BACKGROUND,true);
+     check(Flags.isOn(Flags.KEY_BACKGROUND)&&BackgroundPlayback.mode(1)==2&&BackgroundPlayback.mode(0)==2,"on immediately overrides an already cached native mode");
+     check(Flags.forcedInt("background_play_enable")==null&&Flags.flag("background_play_enable",1)==1,"the native experiment cache is never overwritten with the mod's mode");
+     Flags.forget();check(BackgroundPlayback.mode(0)==2,"the choice survives rebuilding the flag cache");
+     check(com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==0,"enabling never restarts a manually paused video");
+     int before=reads[0];
+     check(BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",false)&&reads[0]==before,"on overrides the native opt-in without writing its preferences");
+     check(!BackgroundPlayback.getBoolean(nativePrefs,"unrelated",false)&&BackgroundPlayback.getBoolean(nativePrefs,"unrelated",true)&&reads[0]==before+2,"unrelated preferences retain their original values and defaults");
+     RuntimeException failure=new RuntimeException("native read failed");
+     com.bytedance.keva.Keva broken=new com.bytedance.keva.Keva(){public boolean getBoolean(String key,boolean fallback){throw failure;}};
+     try{BackgroundPlayback.getBoolean(broken,"unrelated",false);throw new AssertionError("native exception swallowed");}catch(RuntimeException e){check(e==failure,"original exception is preserved");}
+     Flags.set(Flags.KEY_BACKGROUND,false);
+     check(!Flags.isOn(Flags.KEY_BACKGROUND)&&Flags.forcedInt("background_play_enable")==null&&Flags.flag("background_play_enable",7)==7,"off clears the override and restores the native experiment");
+     check(!BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",false),"off restores the unchanged native preference");
+     check(BackgroundPlayback.mode(1)==1&&com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==1,"off immediately restores the original mode and ends the active native session");
+     Flags.set(Flags.KEY_BACKGROUND,false);
+     check(com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==1,"an unchanged off setting leaves native sessions alone");
+     Flags.set(Flags.KEY_BACKGROUND,true);android.os.Looper.main=false;Flags.set(Flags.KEY_BACKGROUND,false);
+     check(com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==1&&android.os.Handler.queue.size()==1,"off-thread updates schedule teardown on the UI thread");
+     Flags.set(Flags.KEY_BACKGROUND,true);android.os.Handler.drain();
+     check(BackgroundPlayback.mode(1)==2&&com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==1,"a rapid re-enable cancels stale queued teardown");
+     Flags.set(Flags.KEY_BACKGROUND,false);
+     check(com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==2,"the next disable still stops without restarting the process");
      check(Flags.forcedInt("long_press_speed_up_lock")==0,"the speed lock is off to begin with, and answered as off");
      Flags.set(Flags.KEY_SPEED_LOCK,true);check(Flags.forcedInt("long_press_speed_up_lock")==1,"and on when chosen");
      check(Flags.forcedInt("tt_comment_repost")==1&&Flags.forcedInt("enable_self_repost")==1,"reposts are simply on");

@@ -676,6 +676,12 @@ public class SettingsActivity extends Activity {
 
         column.addView(section(Text.VIDEO));
         LinearLayout video = card();
+        if (!Version.LITE) {
+            video.addView(liveToggleRow("music_note", Text.BACKGROUND, Flags.isOn(Flags.KEY_BACKGROUND),
+                    on -> Flags.set(Flags.KEY_BACKGROUND, on)));
+            video.addView(caption(Text.BACKGROUND_NOTE));
+            video.addView(line());
+        }
         // a finger on the edge of a video: the speed while held, and swiped down to keep it
         final SettingsPictures.Speed speedArt = new SettingsPictures.Speed(this, skin, PlayerTools.speed(),
                 Flags.isOn(Flags.KEY_SPEED_LOCK));
@@ -4417,6 +4423,7 @@ public class SettingsActivity extends Activity {
         found+=searchControl(results,Text.FEED,Text.SIMPLE_FEED,SimpleFeed.isOn());
         found+=searchHit(results,Text.NOTIFICATIONS,Text.NOTIFY_MESSAGES+" "+Text.NOTIFY_PROMOS+" "+Text.NOTIFY_OTHER+" "+Text.NOTIFY_NO_PROMPTS+" "+Text.NOTIFY_SETTINGS,()->{});
         found+=searchHit(results,Text.VIDEO,Text.PLAYER_SPEED,()->{});
+        if (!Version.LITE) found+=searchControl(results,Text.VIDEO,Text.BACKGROUND,Flags.isOn(Flags.KEY_BACKGROUND));
         found+=searchHit(results,Text.DOWNLOADS,Text.DL_QUALITY+" "+Text.FRAME_QUALITY,()->{});
         String[] railNames={Text.RAIL_LIKE,Text.RAIL_COMMENT,Text.RAIL_FAV,Text.RAIL_SHARE};
         for(int i=0;i<4;i++)found+=searchControl(results,Text.RAIL,railNames[i],FeedRail.shown(i));

@@ -281,6 +281,11 @@ final class Text {
     static final String BACKGROUND = pick(
             "Играть в фоне", "Грати у фоні", "Play in the background");
 
+    static final String BACKGROUND_NOTE = pick(
+            "Продолжать звук видео при блокировке экрана или переходе в другое приложение. Применяется сразу. Выключение завершает фоновое воспроизведение и возвращает настройки TikTok.",
+            "Продовжувати звук відео після блокування екрана або переходу в інший застосунок. Застосовується одразу. Вимкнення завершує фонове відтворення та повертає налаштування TikTok.",
+            "Keep video audio playing when the screen locks or you switch apps. Applies immediately. Turning this off ends background playback and restores TikTok’s own settings.");
+
     static final String AUTOSCROLL = pick(
             "Автопрокрутка ленты", "Автопрокрутка стрічки", "Scroll the feed by itself");
 

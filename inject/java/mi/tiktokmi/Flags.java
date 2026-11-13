@@ -55,6 +55,7 @@ public final class Flags {
     public static final String KEY_VOICE = "flag_voice";
     public static final String KEY_BANNER = "flag_profile_banner";
     public static final String KEY_SPEED_LOCK = "flag_speed_lock";
+    public static final String KEY_BACKGROUND = "flag_background_play";
 
     // Switched on here for whoever asks, left as TikTok decided otherwise.
     public static final String KEY_COMMENT_REPOST = "flag_comment_repost";
@@ -125,19 +126,22 @@ public final class Flags {
     }
 
     public static void set(String key, boolean on) {
+        boolean backgroundWasOn = KEY_BACKGROUND.equals(key) && isOn(KEY_BACKGROUND);
         SharedPreferences prefs = prefs();
         if (prefs != null) prefs.edit().putBoolean(key, on).apply();
         forget();
+        if (KEY_BACKGROUND.equals(key)) BackgroundPlayback.changed(backgroundWasOn);
     }
 
     /**
-     * Only the new profile and the speed lock are choices. Every other experiment the mod answers is simply on:
+     * The new profile, speed lock and background playback are choices. Every other experiment the mod answers is simply on:
      * a switch for each of them was a page of settings nobody could make sense of.
      */
     private static boolean chosen(String key) {
         // the speed lock is a choice too, and off to begin with: holding the edge and
         // swiping down by accident left some people stuck at double speed
-        return KEY_NEW_PROFILE.equals(key) || KEY_SPEED_LOCK.equals(key);
+        return KEY_NEW_PROFILE.equals(key) || KEY_SPEED_LOCK.equals(key)
+                || KEY_BACKGROUND.equals(key);
     }
 
     private static boolean bool(String key) {

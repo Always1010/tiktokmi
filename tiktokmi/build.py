@@ -815,6 +815,17 @@ class Build:
         for name in names:
             if dexpatch.interesting(apk.read(name), literals):
                 candidates.append(name)
+        if not self.lite:
+            # The stop bridge calls this native API. Check its definition, not
+            # just a reference, before adding a bridge that could fail at runtime.
+            for name in names:
+                native = apk.read(name)
+                if dexpatch.defines(native, dexpatch.BACKGROUND_MEDIA):
+                    if dexpatch.BACKGROUND_MEDIA_STOP not in dexpatch.defined_methods(native):
+                        raise RuntimeError("Native background media teardown has moved")
+                    break
+            else:
+                raise RuntimeError("Native background media controller is missing")
         self.detail("%d of %d dex files mention it" % (len(candidates), len(names)))
 
         telephony_labels = {label for label, _pattern, _target in dexpatch.rules()}
@@ -827,6 +838,9 @@ class Build:
         feature_hits["native comment text actions"]=0
         feature_hits["native loading indicator"]=0
         feature_hits[dexpatch.FLAG_LABEL]=0
+        feature_hits[dexpatch.BACKGROUND_LABEL]=0
+        feature_hits[dexpatch.BACKGROUND_MODE_LABEL]=0
+        feature_hits[dexpatch.BACKGROUND_STOP_LABEL]=0
         feature_hits["native avatar shape"]=0
         feature_hits["native avatar ring"]=0
         feature_hits[dexpatch.HDR_LABEL]=0
@@ -870,6 +884,9 @@ class Build:
             feature_hits["native comment text actions"] += counts.get("native comment text actions",0)
             feature_hits["native loading indicator"] += counts.get("native loading indicator",0)
             feature_hits[dexpatch.FLAG_LABEL] += counts.get(dexpatch.FLAG_LABEL,0)
+            feature_hits[dexpatch.BACKGROUND_LABEL] += counts.get(dexpatch.BACKGROUND_LABEL,0)
+            feature_hits[dexpatch.BACKGROUND_MODE_LABEL] += counts.get(dexpatch.BACKGROUND_MODE_LABEL,0)
+            feature_hits[dexpatch.BACKGROUND_STOP_LABEL] += counts.get(dexpatch.BACKGROUND_STOP_LABEL,0)
             feature_hits[dexpatch.HDR_LABEL] += counts.get(dexpatch.HDR_LABEL,0)
             feature_hits[dexpatch.START_LABEL] += counts.get(dexpatch.START_LABEL,0)
             feature_hits["native missing string"] += sum(v for key,v in counts.items() if "getString" in key and ("0TFu" in key or "0TVv" in key))
@@ -921,6 +938,8 @@ class Build:
                                                                     if kept_requests else "NOT hooked"))
             return
         missing=[feature for feature,hits in feature_hits.items() if not hits]
+        if 0 < feature_hits[dexpatch.BACKGROUND_LABEL] < 2:
+            missing.append(dexpatch.BACKGROUND_LABEL + " (need both reads)")
         if feature_hits["native offline comments response"] < 4:
             missing.append("native offline comments response (need all four)")
         if 0 < feature_hits[dexpatch.SETTINGS_LABEL] < 2:

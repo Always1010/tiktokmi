@@ -229,6 +229,22 @@ CLASS_ANCHORED_SOURCES = {
     "Lcom/ss/android/ugc/aweme/commentv2/commentlist/powercell/BaseCommentCell;",
 }
 
+# 47.2.41's persistent native background player reads this opt-in twice:
+# when obtaining its manager and when deciding whether a feed item may use it.
+# Anchor on the preference literal rather than the obfuscated class name.
+BACKGROUND_ANCHOR = "long_term_bg_play_enable"
+BACKGROUND_LABEL = "Keva->getBoolean (in the class marked %s)" % BACKGROUND_ANCHOR
+BACKGROUND_MODE_CLASS = "LX/08gb;"
+BACKGROUND_MANAGER = "LX/1KNj;"
+BACKGROUND_SERVICE = "Lcom/ss/android/ugc/aweme/backgroundplay/service/BackgroundPlayServiceImpl;"
+BACKGROUND_MEDIA = "LX/0qf1;"
+BACKGROUND_MEDIA_STOP = BACKGROUND_MEDIA + "->LIZLLL(Z)V"
+BACKGROUND_MODE_LABEL = "native live background mode"
+BACKGROUND_STOP_LABEL = "native background stop bridge"
+ANCHORED_SOURCES.append((BACKGROUND_ANCHOR, "Lcom/bytedance/keva/Keva;", "getBoolean",
+    "(Ljava/lang/String;Z)Z", "(Lcom/bytedance/keva/Keva;Ljava/lang/String;Z)Z",
+    "Lmi/tiktokmi/BackgroundPlayback;"))
+
 # TikTok 47.2.41's feed touch listener. The callback below is inserted only in
 # this one method after the multi-touch early return; no global touch dispatch
 # is rewritten.
@@ -1259,6 +1275,65 @@ def defines(dex: bytes, descriptor: str) -> bool:
     return False
 
 
+def rewrite_background_switch(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
+    """Read the switch after the experiment cache; expose native session teardown."""
+    counts: Dict[str, int] = {}
+    if dex is None or defines(dex, BACKGROUND_MODE_CLASS):
+        path = _class_file(root, BACKGROUND_MODE_CLASS)
+        if path:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+
+            def live_mode(match):
+                body = match.group(0)
+                if "Lmi/tiktokmi/BackgroundPlayback;->mode(I)I" in body:
+                    return body
+                body, hits = re.subn(
+                    r"(?m)^([ \t]*)return ([vp]\d+)[ \t]*$",
+                    lambda m: (m[1] + "invoke-static/range {" + m[2] + " .. " + m[2]
+                               + "}, Lmi/tiktokmi/BackgroundPlayback;->mode(I)I\n"
+                               + m[1] + "move-result " + m[2] + "\n" + m[0]), body)
+                if hits:
+                    counts[BACKGROUND_MODE_LABEL] = hits
+                return body
+
+            text = re.sub(r"(?ms)^\.method public static (?:final )?LIZ\(\)I.*?^\.end method",
+                          live_mode, text)
+            if counts:
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+
+    if dex is None or defines(dex, BACKGROUND_SERVICE):
+        path = _class_file(root, BACKGROUND_SERVICE)
+        if path:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if "margytStopBackground()V" not in text:
+                manager_path = _class_file(root, BACKGROUND_MANAGER)
+                manager = ""
+                if manager_path:
+                    with open(manager_path, encoding="utf-8") as handle:
+                        manager = handle.read()
+                if (not re.search(r"(?m)^\.field [^\n]*static[^\n]* LJIIL:LX/1KNj;", manager)
+                        or not re.search(r"(?m)^\.method public (?:final )?LIZIZ\(\)V", manager)):
+                    raise RuntimeError("Native background manager teardown has moved")
+                # false is the native stop path that does not resume the video.
+                # Stop media first; the manager's own cleanup otherwise resumes it.
+                text += ("\n.method public static margytStopBackground()V\n"
+                         "    .registers 2\n"
+                         "    sget-object v0, " + BACKGROUND_MANAGER + "->LJIIL:" + BACKGROUND_MANAGER + "\n"
+                         "    if-eqz v0, :margyt_bg_done\n"
+                         "    const/4 v1, 0x0\n"
+                         "    invoke-static {v1}, " + BACKGROUND_MEDIA_STOP + "\n"
+                         "    invoke-virtual {v0}, " + BACKGROUND_MANAGER + "->LIZIZ()V\n"
+                         "    :margyt_bg_done\n"
+                         "    return-void\n.end method\n")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                counts[BACKGROUND_STOP_LABEL] = 1
+    return counts
+
+
 def rewrite_flag_reader(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
     """Have TikTok's experiment reader ask the mod before it answers.
 
@@ -1700,6 +1775,8 @@ def rewrite_settings_row(root: str, dex: Optional[bytes] = None) -> Dict[str, in
 
 def carries_an_anchor(dex: bytes) -> bool:
     return (any(anchor.encode() in dex for anchor, *_rest in ANCHORED_SOURCES)
+            or defines(dex, BACKGROUND_MODE_CLASS)
+            or defines(dex, BACKGROUND_SERVICE)
             or b"onSurfaceTextureUpdated" in dex
             or FEED_ITEM_LIST.encode() in dex
             or b"Lcom/ss/android/ugc/aweme/comment/longpresspanel/ui/CommentLongPressFragment;" in dex
@@ -2159,6 +2236,7 @@ def dex_format(dex: bytes) -> str:
 def rewrite_targets() -> List[str]:
     """Every static the rewrites point at, as `Lowner;->name(descriptor)`."""
     out = ["%s->accent()I" % ACCENT]
+    out.append("Lmi/tiktokmi/BackgroundPlayback;->mode(I)I")
     out.append("%s->setAnimation(Ljava/lang/Object;Ljava/lang/String;)V" % ACCENT)
     for name, _original, replacement in TARGETS:
         out.append("%s->%s%s" % (REGION, name, replacement))
@@ -2361,6 +2439,7 @@ def rewrite_everything(root: str, literals: Optional[Dict[str, str]] = None,
     counts.update(force_false(root))
     counts.update(rewrite_models(root))
     counts.update(rewrite_flag_reader(root, dex))
+    counts.update(rewrite_background_switch(root, dex))
     counts.update(rewrite_hdr_switch(root, dex))
     counts.update(rewrite_settings_row(root, dex))
     counts.update(rewrite_starts(root, dex))

@@ -42,7 +42,7 @@ public final class Backup {
             Dim.KEY_ON, Dim.KEY_HOW, 
             Download.KEY, Download.KEY_ALWAYS, Avatars.KEY, Stickers.KEY,
             Comments.KEY_COPY,
-            Flags.KEY_VOICE, Flags.KEY_BANNER, Flags.KEY_SPEED_LOCK,
+            Flags.KEY_VOICE, Flags.KEY_BANNER, Flags.KEY_SPEED_LOCK, Flags.KEY_BACKGROUND,
             Flags.KEY_COMMENT_REPOST, Flags.KEY_SELF_REPOST, Flags.KEY_NEW_PROFILE, AvatarShape.KEY,
             Screamer.KEY, Screamer.KEY_SOUND, DepGame.KEY_FLOAT,
             Streaks.KEY_ON, Streaks.KEY_MODE, Streaks.KEY_TEXT,
@@ -120,7 +120,7 @@ public final class Backup {
                 Object value = settings.get(key);
                 if (key.equals(Design.KEY) && (!(value instanceof String) || !Design.valid((String)value)))
                     return new Review(null,"invalid interface style");
-                if(key.startsWith("rail_")||key.startsWith("notify_")||key.equals("repost_btn")||key.equals("message_times")||key.equals(Feed.KEY_STORIES)||key.equals(Feed.KEY_SUGGESTIONS)) {
+                if(key.equals(Flags.KEY_BACKGROUND)||key.startsWith("rail_")||key.startsWith("notify_")||key.equals("repost_btn")||key.equals("message_times")||key.equals(Feed.KEY_STORIES)||key.equals(Feed.KEY_SUGGESTIONS)) {
                     if(!(value instanceof Boolean))return new Review(null,"invalid boolean: "+key);
                 }
                 if(key.equals("streak_send_minute")) {
@@ -157,6 +157,7 @@ public final class Backup {
     /** Applies the exact preview the person already approved. */
     public static boolean apply(Context context, Review review) {
         if (context == null || review == null || !review.fits()) return false;
+        boolean backgroundWasOn = Flags.isOn(Flags.KEY_BACKGROUND);
         try {
             SharedPreferences.Editor global = context.getSharedPreferences(
                     Margy.PREFS, Context.MODE_PRIVATE).edit();
@@ -171,6 +172,8 @@ public final class Backup {
                 else if (value instanceof String) edit.putString(key, (String) value);
             }
             global.apply();appearance.apply();AppearanceColors.reload();Design.reload();
+            Flags.forget();
+            BackgroundPlayback.changed(backgroundWasOn);
             FeedRail.reloadSettings();AvatarShape.reloadSettings();
             FeedBlacklist.reload();PlayerTools.accountChanged();ProfileLayout.reload();MessageTimes.reload();ModNotifications.reload();Repost.reload();
             Themes.forget();
@@ -186,6 +189,7 @@ public final class Backup {
     /** Clear one visibly named group, never a hidden preference or account data. */
     public static void reset(Context context, int group) {
         if (context == null) return;
+        boolean backgroundWasOn = Flags.isOn(Flags.KEY_BACKGROUND);
         String[] keys;
         if (group == 1) keys = new String[] {
                 Design.KEY,CommentStyle.KEY,
@@ -198,7 +202,7 @@ public final class Backup {
                 "profile_layout"
         };
         else if (group == 2) keys = new String[] {
-                Sound.KEY, Seekbar.KEY, Dates.KEY, Dim.KEY_ON, Dim.KEY_HOW,
+                Sound.KEY, Seekbar.KEY, Dates.KEY, Dim.KEY_ON, Dim.KEY_HOW, Flags.KEY_BACKGROUND,
                 "message_times","friends_pinned","dl_quality","frame_quality","player_default_speed","player_seek_step","player_reverse_rate",
                 Download.KEY, Download.KEY_ALWAYS, Avatars.KEY,
                 Stickers.KEY, Comments.KEY_COPY, Streaks.KEY_ON, Streaks.KEY_MODE, Streaks.KEY_TEXT
@@ -219,6 +223,8 @@ public final class Backup {
         for (String key : keys) (AccountAppearance.appearanceKey(key)?appearance:edit).remove(key);
         appearance.apply();AppearanceColors.reload();
         edit.apply();
+        Flags.forget();
+        BackgroundPlayback.changed(backgroundWasOn);
         Design.reload();
         FeedRail.reloadSettings();AvatarShape.reloadSettings();
         FeedBlacklist.reload();PlayerTools.accountChanged();ProfileLayout.reload();MessageTimes.reload();ModNotifications.reload();Repost.reload();
