@@ -1,10 +1,13 @@
 name: build apk
 
-# Manual only: the official apk is proprietary and cannot live in this
-# repository, so whoever starts the build points at it. Give a direct link
+# Push a test-* tag to build that commit and publish a prerelease.
+# Manual builds can override the default official APK with a direct link
 # to a universal TikTok apk (type APK, not BUNDLE, arm64-v8a, nodpi).
-# The finished mod is uploaded as an artifact; the official apk never is.
+# Only the finished mod is uploaded; the official apk never is.
 on:
+  push:
+    tags:
+      - 'test-*'
   workflow_dispatch:
     inputs:
       apk_url:
@@ -48,15 +51,18 @@ jobs:
           key: toolchain-${{ hashFiles('tiktokmi/toolchain.py') }}
 
       - name: validate inputs
+        env:
+          ACCENT: ${{ inputs.accent }}
         run: |
-          if [ -n "${{ inputs.accent }}" ]; then
-            echo "${{ inputs.accent }}" | grep -Eq '^[0-9a-fA-F]{6}$' \
+          if [ -n "$ACCENT" ]; then
+            echo "$ACCENT" | grep -Eq '^[0-9a-fA-F]{6}$' \
               || { echo "accent must be six hex digits, like 8DD1B0"; exit 1; }
           fi
 
       - name: download the official apk
+        env:
+          APK_URL: ${{ inputs.apk_url }}
         run: |
-          APK_URL="${{ inputs.apk_url }}"
           if [ -z "$APK_URL" ]; then
             APK_URL="https://github.com/fuckramochka/tiktokmi/releases/download/official-47.2.41/com.zhiliaoapp.musically_47.2.41-2024702410_minAPI23.arm64-v8a.nodpi.apk"
           fi
@@ -67,10 +73,12 @@ jobs:
         run: pip install pillow
 
       - name: build
+        env:
+          ACCENT: ${{ inputs.accent }}
         run: |
-          ACCENT=""
-          if [ -n "${{ inputs.accent }}" ]; then ACCENT="--accent ${{ inputs.accent }}"; fi
-          python3 -m tiktokmi official.apk $ACCENT
+          BUILD_ARGS=()
+          if [ -n "$ACCENT" ]; then BUILD_ARGS+=(--accent "$ACCENT"); fi
+          python3 -m tiktokmi official.apk "${BUILD_ARGS[@]}"
 
       - name: upload the mod artifact
         uses: actions/upload-artifact@v4
@@ -79,15 +87,24 @@ jobs:
           path: build/tiktokmi.apk
 
       - name: create github release
-        if: ${{ github.event.inputs.create_release != 'false' }}
+        if: ${{ github.event_name == 'push' || inputs.create_release != 'false' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
+          TAG: ${{ inputs.tag_name }}
         run: |
-          VERSION=$(cat VERSION | tr -d '[:space:]')
-          TAG="${{ inputs.tag_name }}"
-          if [ -z "$TAG" ]; then
-            TAG="$VERSION"
+          RELEASE_ARGS=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            RELEASE_ARGS+=(--prerelease --latest=false --verify-tag)
+          else
+            if [ -z "$TAG" ]; then
+              TAG=$(tr -d '[:space:]' < VERSION)
+            fi
+            RELEASE_ARGS+=(--target "$TARGET_SHA" --latest)
           fi
           TITLE="TikTok Mi v$TAG"
 
@@ -97,7 +114,14 @@ jobs:
           fi
 
           echo "Publishing release $TAG..."
-          gh release create "$TAG" build/tiktokmi.apk \
-            --title "$TITLE" \
-            -F release_notes.txt \
-            --latest || gh release upload "$TAG" build/tiktokmi.apk --clobber
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            if [ "$EVENT_NAME" = "push" ]; then
+              gh release edit "$TAG" --prerelease --latest=false
+            fi
+            gh release upload "$TAG" build/tiktokmi.apk --clobber
+          else
+            gh release create "$TAG" build/tiktokmi.apk \
+              --title "$TITLE" \
+              -F release_notes.txt \
+              "${RELEASE_ARGS[@]}"
+          fi
