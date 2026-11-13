@@ -38,7 +38,7 @@ final class LabAudio {
         String source=hash(video,ctl); File index=new File(work,"audio-index.json");
         if(index.isFile()&&index.length()<65536)try{
             JSONObject j=new JSONObject(new String(read(index,65536),"UTF-8"));
-            if(source.equals(j.getString("source"))){
+            if(j.optInt("version",0)==2&&source.equals(j.getString("source"))){
                 JSONArray a=j.getJSONArray("chunks");List<Chunk> saved=new ArrayList<>();
                 if(a.length()>0&&a.length()<=61){
                     for(int i=0;i<a.length();i++){JSONObject v=a.getJSONObject(i);File f=new File(work,"audio-"+i+".wav");if(!f.isFile()||f.length()<44||f.length()>400000)throw new IOException();saved.add(new Chunk(i,v.getLong("start"),v.getLong("end"),f));}
@@ -70,7 +70,7 @@ final class LabAudio {
             }
             Audio audio=wavs.finish();if(audio.chunks.isEmpty())throw new LabJobs.Failure("视频的原始音轨为空");
             JSONArray a=new JSONArray();for(Chunk c:audio.chunks)a.put(new JSONObject().put("start",c.startMs).put("end",c.endMs));
-            JSONObject j=new JSONObject().put("source",source).put("hash",audio.hash).put("duration",audio.duration).put("chunks",a);
+            JSONObject j=new JSONObject().put("version",2).put("source",source).put("hash",audio.hash).put("duration",audio.duration).put("chunks",a);
             File tmp=new File(work,"audio-index.tmp");try(OutputStream out=new FileOutputStream(tmp)){out.write(j.toString().getBytes("UTF-8"));}if(!tmp.renameTo(index))throw new IOException();return audio;
         }finally{wavs.close();if(codec!=null){try{if(started)codec.stop();}catch(Exception ignored){}try{codec.release();}catch(Exception ignored){}}extractor.release();}
     }
@@ -105,14 +105,17 @@ final class LabAudio {
     }
     private static final class Wavs implements Closeable {
         final File directory;final List<Chunk> chunks=new ArrayList<>();final MessageDigest digest;
-        RandomAccessFile out;ByteArrayOutputStream pcm;long frames,baseMs=-1,chunkStart;int bytes,rate0,channels0,encoding0;double nextSample;long inputFrames;
+        RandomAccessFile out;ByteArrayOutputStream pcm;long frames,baseMs=-1,chunkStart,basePtsUs;int bytes,rate0,channels0,encoding0;double nextSample;long inputFrames;
         Wavs(File dir)throws Exception{directory=dir;digest=MessageDigest.getInstance("SHA-256");}
         void format(int rate,int channels,int encoding)throws Exception{
             if(rate<8000||rate>192000||channels<1||channels>8||(encoding!=AudioFormat.ENCODING_PCM_16BIT&&encoding!=AudioFormat.ENCODING_PCM_FLOAT))throw new LabJobs.Failure("暂不支持此原始音轨的采样格式");
             if(rate0!=0&&(rate0!=rate||channels0!=channels||encoding0!=encoding))throw new LabJobs.Failure("音轨格式中途发生变化");rate0=rate;channels0=channels;encoding0=encoding;
         }
         void consume(ByteBuffer b,int rate,int channels,int encoding,long pts,LabJobs.Control ctl)throws Exception {
-            format(rate,channels,encoding);if(baseMs<0)baseMs=Math.max(0,pts/1000);
+            format(rate,channels,encoding);
+            if(baseMs<0){baseMs=Math.max(0,pts/1000);basePtsUs=pts;}
+            long expectedPts=basePtsUs+inputFrames*1_000_000L/rate;
+            if(pts<expectedPts-100_000L||pts>expectedPts+100_000L)throw new LabJobs.Failure("原始音轨时间戳不连续，无法准确同步字幕；尚未发送识别请求");
             int sampleBytes=encoding==AudioFormat.ENCODING_PCM_FLOAT?4:2;
             while(b.remaining()>=sampleBytes*channels){
                 if((inputFrames&4095)==0)ctl.check();double sample=0;

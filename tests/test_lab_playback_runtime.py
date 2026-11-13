@@ -120,7 +120,22 @@ public class Test {
   Account.current="invalid";Account.live="invalid";check(LabPlayback.scope().equals("guest"),"invalid account identifier is isolated as guest");
   Margy.current=null;check(LabPlayback.snapshot()==null,"no retained context fallback is used");
  }
- public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;default:throw new AssertionError();}}
+ static void captionVisibility(){
+  LabCaptionState captions=new LabCaptionState();captions.select("123:a");
+  check(captions.wanted("123:a",true),"automatic captions initially follow settings");
+  captions.set("123:a",false);captions.select("123:a");
+  check(!captions.wanted("123:a",true),"closing captions survives foreground overlay recreation on the same video");
+  captions.set("123:a",true);captions.select("123:a");
+  check(captions.wanted("123:a",false),"explicitly showing captions also survives overlay recreation");
+  captions.select("123:b");captions.set("123:a",false);
+  check(captions.wanted("123:b",true),"new selection clears visibility and rejects stale callbacks");
+  captions.select("123:a");check(captions.wanted("123:a",true),"returning to a video uses settings after a genuine selection change");
+  captions.set("123:a",false);captions.clear();captions.select("123:a");
+  check(captions.wanted("123:a",true),"account reset forgets previous caption visibility even if the same video returns");
+  captions.set("123:a",true);captions.select("456:a");
+  check(!captions.wanted("456:a",false),"another account cannot inherit manually shown captions");
+ }
+ public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;default:throw new AssertionError();}}
 }'''
 
 
@@ -128,7 +143,7 @@ class LabPlaybackRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_native_bridge_rejects_stale_video_control(self):
         sources = dict(DOUBLES)
-        for name in ("LabPlayback", "NativeRead"):
+        for name in ("LabPlayback", "LabCaptionState", "NativeRead"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text(encoding="utf-8")
         player_tools = (ROOT / "inject/java/mi/tiktokmi/PlayerTools.java").read_text(encoding="utf-8")
         percent = re.search(r"static float percent\(long position,long duration\)\{[^}]+\}", player_tools)
@@ -143,7 +158,7 @@ class LabPlaybackRuntimeTest(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stderr)
-            for scenario in ("observations", "controls", "visibility", "snapshot"):
+            for scenario in ("observations", "controls", "visibility", "snapshot", "captions"):
                 with self.subTest(scenario=scenario):
                     run = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=15)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

@@ -65,7 +65,8 @@ OpenAI account and incur API charges. The key is encrypted using Android
 Keystore and kept outside app backups. Failed or cancelled work retains
 completed subtitle stages for a manual retry; paid work does not restart
 automatically after the process ends. Current audio analysis is limited to
-ten-minute videos; downloads are limited to 320 MB. Frame analysis requires
+ten-minute videos; audio with timestamp gaps or overlaps over 100 ms is rejected
+before transcription to avoid shifted captions. Downloads are limited to 320 MB. Frame analysis requires
 Android 8.1 or later. Live streams and photo posts are not supported.
 
 </details>

@@ -16,6 +16,7 @@ import android.widget.TextView;
 /** Foreground-only application views; the host retains gestures outside their bounds. */
 final class LabOverlay {
     private static LabOverlay current;
+    private static final LabCaptionState CAPTIONS = new LabCaptionState();
     private final Activity activity;
     private final FrameLayout host;
     private final ImageButton bubble;
@@ -24,7 +25,6 @@ final class LabOverlay {
     private View menu;
     private String selectedKey = "";
     private LabRecord record;
-    private Boolean captionOverride;
     private long revision;
     private boolean loading, reload;
 
@@ -38,7 +38,7 @@ final class LabOverlay {
         bubble.setElevation(LabUi.dp(a,5));
         FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(LabUi.dp(a,46),LabUi.dp(a,46));
         host.addView(bubble,size); installDrag();
-        subtitles=new LabSubtitleWindow(a,host);
+        subtitles=new LabSubtitleWindow(a,host,()->CAPTIONS.set(selectedKey,false));
         host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{ if(r-l!=or-ol||b-t!=ob-ot){placeBubble();placeMenu();} });
         host.post(this::placeBubble);
         LabJobs.addListener(listener);
@@ -60,11 +60,13 @@ final class LabOverlay {
         if(old.host.getParent() instanceof ViewGroup)((ViewGroup)old.host.getParent()).removeView(old.host);
     }
     static void accountChanged() {
+        CAPTIONS.clear();
         if(current==null)return;
-        current.revision++;current.selectedKey="";current.record=null;current.captionOverride=null;
+        current.revision++;current.selectedKey="";current.record=null;
         current.closeMenu();current.subtitles.hide();current.update();
     }
     static void playbackChanged() {
+        CAPTIONS.select(LabPlayback.id().isEmpty()?"":LabPlayback.scope()+":"+LabPlayback.id());
         try{if(current!=null)current.update();}
         catch(RuntimeException unavailable){detach(null);}
     }
@@ -75,14 +77,15 @@ final class LabOverlay {
         bubble.setVisibility(visible?View.VISIBLE:View.GONE);
         if(!visible){closeMenu();subtitles.hide();return;}
         String key=LabPlayback.scope()+":"+LabPlayback.id();
+        CAPTIONS.select(key);
         if(!key.equals(selectedKey)){
-            revision++;selectedKey=key;record=null;captionOverride=null;closeMenu();subtitles.hide();subtitles.restore();load();
+            revision++;selectedKey=key;record=null;closeMenu();subtitles.hide();subtitles.restore();load();
         }
         renderSubtitles();
     }
     private void renderSubtitles() {
-        boolean wanted=captionOverride!=null?captionOverride:LabConfig.autoCaptions(activity);
-        if(record==null||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||!LabPlayback.visible(activity)){subtitles.hide();return;}
+        boolean wanted=CAPTIONS.wanted(selectedKey,LabConfig.autoCaptions(activity));
+        if(record==null||!record.scope.equals(LabPlayback.scope())||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||!LabPlayback.visible(activity)){subtitles.hide();return;}
         subtitles.render(record,LabPlayback.position(),record.durationMs>0?record.durationMs:LabPlayback.duration(),LabPlayback.playing());
     }
     private void load() {
@@ -97,7 +100,7 @@ final class LabOverlay {
             Lab.MAIN.post(()->{
                 loading=false;
                 if(current!=this)return;
-                if(token==revision){record=result;renderSubtitles();if(menu!=null)rebuildMenu();}
+                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;renderSubtitles();if(menu!=null)rebuildMenu();}
                 if(reload||token!=revision){reload=false;load();}
             });
         });
@@ -124,9 +127,9 @@ final class LabOverlay {
             closeMenu();Lab.current(activity,r->{
                 boolean same=current==this&&r.key().equals(selectedKey);
                 if(same)record=r;
-                if(r.bilingualComplete()){if(same){captionOverride=true;subtitles.restore();renderSubtitles();}}
+                if(r.bilingualComplete()){if(same){CAPTIONS.set(selectedKey,true);subtitles.restore();renderSubtitles();}}
                 else Lab.confirmAi(activity,r,()->{
-                    if(current==this&&r.key().equals(selectedKey)){captionOverride=true;subtitles.restore();}
+                    if(current==this&&r.key().equals(selectedKey)){CAPTIONS.set(selectedKey,true);subtitles.restore();}
                     LabJobs.generate(activity,r);load();
                 });
             });
@@ -136,7 +139,7 @@ final class LabOverlay {
         card.addView(LabUi.item(activity,"download","离线保存",null,true,()->{closeMenu();Lab.current(activity,r->{LabJobs.download(activity,r);LabUi.notice(activity,"已加入下载任务");load();});}));
         if(record!=null&&record.hasSubtitles()){
             card.addView(LabUi.item(activity,"captions",subtitles.isVisible()?"隐藏字幕":"显示字幕",null,true,()->{
-                captionOverride=!subtitles.isVisible();if(captionOverride)subtitles.restore();renderSubtitles();closeMenu();
+                boolean show=!subtitles.isVisible();CAPTIONS.set(selectedKey,show);if(show)subtitles.restore();renderSubtitles();closeMenu();
             }));
         }
         if(busy)card.addView(LabUi.item(activity,"close","取消当前任务",null,true,()->{LabJobs.cancel(record);closeMenu();}));
@@ -156,7 +159,7 @@ final class LabOverlay {
             Context app=activity.getApplicationContext();
             Lab.io(()->{
                 try{LabRecord saved=LabStore.update(app,r.scope,r.id,v->v.favorite=!v.favorite);
-                    Lab.MAIN.post(()->{if(current==this){LabUi.notice(activity,saved.favorite?"已加入实验室收藏":"已取消实验室收藏");load();}});
+                    Lab.MAIN.post(()->{if(current==this&&saved.scope.equals(LabPlayback.scope())){LabUi.notice(activity,saved.favorite?"已加入实验室收藏":"已取消实验室收藏");load();}});
                 }catch(Exception e){Lab.MAIN.post(()->LabUi.notice(activity,"无法更新收藏，请重试"));}
             });
         });

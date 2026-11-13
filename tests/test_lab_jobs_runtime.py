@@ -23,7 +23,11 @@ public class Test {
   public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
   public String getCipherSuite(){return "test";}public java.security.cert.Certificate[] getLocalCertificates(){return null;}public java.security.cert.Certificate[] getServerCertificates(){return null;}
   public OutputStream getOutputStream(){return posted;}
+  public int getContentLength(){return url.getHost().equals("cdn.example")?1:-1;}
+  public long getContentLengthLong(){throw new NoSuchMethodError("Android 6 has no getContentLengthLong");}
+  public String getContentType(){return url.getHost().equals("cdn.example")?"video/mp4":"application/json";}
   public int getResponseCode()throws IOException{if(result!=null)return code;try{
+   if(url.getHost().equals("cdn.example")){check(getRequestProperty("Authorization")==null,"CDN must not receive API credentials");return 200;}
    check(url.getHost().equals("api.openai.com"),"only official API receives credentials");check(getRequestProperty("Authorization").equals("Bearer test-key"),"API authorization");
    if(url.getPath().endsWith("transcriptions")){
     speech++;String body=posted.toString("UTF-8");boolean timed=body.contains("whisper-1");
@@ -44,7 +48,7 @@ public class Test {
    else{analysis++;LabRecord r=LabStore.get(context,"account","video");check(r.bilingualComplete(),"bilingual subtitles persisted before every analysis request");if(failAnalysis){failAnalysis=false;code=503;result="{}";return code;}result=output("saved answer").toString();}
    code=200;return code;
   }catch(Exception e){throw new IOException(e);}}
-  public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(result.getBytes("UTF-8"));}
+  public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(url.getHost().equals("cdn.example")?new byte[]{1}:result.getBytes("UTF-8"));}
  }
  static android.content.Context context;
  static LabRecord video(String id)throws Exception{activeId=id;LabRecord r=new LabRecord();r.scope="account";r.id=id;LabStore.remember(context,r);try(FileOutputStream out=new FileOutputStream(LabStore.video(context,r))){out.write(1);}return r;}
@@ -85,6 +89,7 @@ public class Test {
   for(String bad:new String[]{"{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":3,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"},{\"id\":8,\"translation\":\"乙\"}]}","{\"cues\":[{\"id\":3,\"translation\":\"甲\"}]}","{\"cues\":[{\"id\":\"3\",\"translation\":\"甲\"},{\"id\":7,\"translation\":\"乙\"}]}"}){
    try{LabOpenAi.parseTranslations(new JSONObject(bad),expected);throw new AssertionError("accepted mismatched IDs");}catch(LabJobs.Failure good){}
   }
+  LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");
  }
 }'''
 

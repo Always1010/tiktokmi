@@ -154,7 +154,7 @@ final class LabJobs {
             try{
                 job.ctl.attach(connection);connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(20000);connection.setRequestProperty("Accept","video/*,application/octet-stream;q=0.9,*/*;q=0.1");
                 int status=connection.getResponseCode();if(status==301||status==302||status==303||status==307||status==308){String location=connection.getHeaderField("Location");if(location==null)throw new IOException();url=safeUrl(new URL(url,location).toString());continue;}
-                if(status!=200)throw new IOException();long length=connection.getContentLengthLong();if(length>320L*1024*1024)throw new Failure("视频超过 320 MB 限制");String type=connection.getContentType();if(type!=null&&(type.startsWith("text/")||type.contains("json")))throw new IOException();
+                if(status!=200)throw new IOException();long length=connection.getContentLength();if(length>320L*1024*1024)throw new Failure("视频超过 320 MB 限制");String type=connection.getContentType();if(type!=null&&(type.startsWith("text/")||type.contains("json")))throw new IOException();
                 long total=0;try(InputStream in=connection.getInputStream();OutputStream out=new BufferedOutputStream(new FileOutputStream(target))){byte[] buffer=new byte[32768];int n;while((n=in.read(buffer))!=-1){job.ctl.check();if(System.nanoTime()>deadline)throw new IOException();total+=n;if(total>320L*1024*1024)throw new Failure("视频超过 320 MB 限制");out.write(buffer,0,n);}}
                 if(total==0||(length>=0&&total!=length))throw new IOException();return;
             }finally{job.ctl.detach(connection);connection.disconnect();}

@@ -59,6 +59,7 @@ public final class LabActivity extends Activity {
     private VideoView player;
     private File playerFile;
     private LabRecord record, pendingExport;
+    private android.app.AlertDialog recordDialog;
     private List<LabRecord> records = new ArrayList<>();
     private Set<String> offline = new LinkedHashSet<>();
     private String renderedAnswer = "", renderedMessages = "";
@@ -127,7 +128,7 @@ public final class LabActivity extends Activity {
         if (keyField != null) keyField.setText("");
         super.onPause();
     }
-    @Override protected void onDestroy() { generation++; releasePlayer(); LabJobs.removeListener(listener); super.onDestroy(); }
+    @Override protected void onDestroy() { generation++; dismissRecordDialog(); releasePlayer(); LabJobs.removeListener(listener); super.onDestroy(); }
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("lab_scope", scope); out.putString("lab_page", page); out.putString("lab_id", recordId);
         out.putBoolean("lab_visual", visual); out.putString("lab_query", query); out.putInt("lab_position", savedPosition);
@@ -146,7 +147,7 @@ public final class LabActivity extends Activity {
     }
     private boolean active(int ticket, String owner) { return ticket == generation && owner.equals(scope) && owner.equals(LabPlayback.scope()) && !isFinishing() && !isDestroyed(); }
     private void build() {
-        generation++; releasePlayer(); record = null; recordBuilt = false; renderedAnswer = ""; renderedMessages = "";
+        generation++; dismissRecordDialog(); releasePlayer(); record = null; recordBuilt = false; renderedAnswer = ""; renderedMessages = "";
         question = null; keyField = null; statusText = null; progress = null; cancelButton = null; retryButton = null;
         shell = LabUi.column(this); shell.setBackgroundColor(0xFFFFFFFF);
         shell.setFitsSystemWindows(true);
@@ -240,7 +241,14 @@ public final class LabActivity extends Activity {
         if (shown == 0) { cards.addView(label(records.isEmpty() ? "还没有资料。在 TikTok 视频中打开实验浮球，即可保存字幕和解读。" : "没有符合条件的资料。")); if (records.isEmpty()) cards.addView(LabUi.button(this, "打开 TikTok", () -> Lab.openTikTok(this))); }
     }
     private void favorite(LabRecord selected) { edit(selected, r -> r.favorite = !r.favorite, "已更新收藏"); }
+    private boolean owns(LabRecord selected) {
+        return selected!=null&&!isFinishing()&&!isDestroyed()&&scope.equals(selected.scope)&&scope.equals(LabPlayback.scope());
+    }
+    private void dismissRecordDialog() { if(recordDialog!=null){recordDialog.dismiss();recordDialog=null;} }
+    private void showRecordDialog(android.app.AlertDialog.Builder builder) { dismissRecordDialog();recordDialog=builder.create();recordDialog.show(); }
+    private void download(LabRecord selected) { if(owns(selected)){LabJobs.download(this,selected.copy());paintStatus();} }
     private void edit(LabRecord selected, LabStore.Editor editor, String success) {
+        if(!owns(selected))return;
         final LabRecord snapshot = selected.copy(); final Context app = getApplicationContext();
         Lab.io(() -> { try { LabStore.update(app, snapshot.scope, snapshot.id, editor); Lab.MAIN.post(() -> { if (scope.equals(snapshot.scope) && !isFinishing()) { LabUi.notice(this, success); reload(); } }); } catch (Exception e) { fail("无法保存修改，请检查存储空间"); } });
     }
@@ -349,7 +357,7 @@ public final class LabActivity extends Activity {
         releasePlayer(); videoBody.removeAllViews(); playerFile = file;
         if (file == null) {
             videoBody.addView(LabUi.text(this, "视频尚未离线保存", 16, LabUi.INK)); videoBody.addView(label("字幕和解读始终可在这里查看。"));
-            LinearLayout row = LabUi.row(this); row.addView(LabUi.icon(this, "link", "打开原视频", () -> original(record))); row.addView(LabUi.icon(this, "download", "保存离线视频", () -> { if (record != null) { LabJobs.download(this, record.copy()); paintStatus(); } })); videoBody.addView(row); return;
+            LinearLayout row = LabUi.row(this); row.addView(LabUi.icon(this, "link", "打开原视频", () -> original(record))); row.addView(LabUi.icon(this, "download", "保存离线视频", () -> download(record))); videoBody.addView(row); return;
         }
         FrameLayout frame = new FrameLayout(this); frame.setBackgroundColor(0xFF111111); videoBody.addView(frame, new LinearLayout.LayoutParams(-1, dp(245)));
         player = new VideoView(this); FrameLayout.LayoutParams videoLp = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER); frame.addView(player, videoLp);
@@ -372,45 +380,51 @@ public final class LabActivity extends Activity {
     }
 
     private void more(LabRecord selected) {
+        if(!owns(selected))return;
         final LabRecord snapshot = selected.copy();
         String[] actions = {"编辑标签", "保存离线视频", "打开原视频", "导出双语 SRT", "移除离线视频", "删除资料"};
-        LabUi.dialog(this, title(snapshot)).setItems(actions, (d, which) -> {
+        showRecordDialog(LabUi.dialog(this, title(snapshot)).setItems(actions, (d, which) -> {
+            if(!owns(snapshot))return;
             if (which == 0) editTags(snapshot);
-            else if (which == 1) { LabJobs.download(this, snapshot); paintStatus(); }
+            else if (which == 1) download(snapshot);
             else if (which == 2) original(snapshot);
             else if (which == 3) export(snapshot);
             else if (which == 4) remove(snapshot, false);
             else remove(snapshot, true);
-        }).setNegativeButton("取消", null).show();
+        }).setNegativeButton("取消", null));
     }
     private void editTags(LabRecord selected) {
+        if(!owns(selected))return;
         final String owner = scope; final Context app = getApplicationContext();
         Lab.io(() -> { try {
             LinkedHashSet<String> known = new LinkedHashSet<>(selected.tags); for (LabRecord item : LabStore.list(app, owner)) known.addAll(item.tags);
             List<String> names = new ArrayList<>(known); Collections.sort(names); Lab.MAIN.post(() -> {
-                if (!scope.equals(owner) || isFinishing()) return;
+                if (!scope.equals(owner) || !owns(selected)) return;
                 boolean[] choices = new boolean[names.size()]; for (int i = 0; i < choices.length; i++) choices[i] = selected.tags.contains(names.get(i));
                 LinearLayout content = LabUi.column(this); content.setPadding(dp(20), dp(12), dp(20), dp(8)); EditText fresh = LabUi.field(this, "新标签，用逗号分隔", false); fresh.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)}); content.addView(fresh);
-                LabUi.dialog(this, "编辑标签").setMultiChoiceItems(names.toArray(new String[0]), choices, (d, index, checked) -> choices[index] = checked).setView(content)
+                showRecordDialog(LabUi.dialog(this, "编辑标签").setMultiChoiceItems(names.toArray(new String[0]), choices, (d, index, checked) -> choices[index] = checked).setView(content)
                     .setPositiveButton("保存", (d, w) -> {
+                        if(!owns(selected))return;
                         LinkedHashSet<String> tags = new LinkedHashSet<>(); for (int i = 0; i < choices.length; i++) if (choices[i]) tags.add(names.get(i));
                         for (String value : fresh.getText().toString().split("[,，\\n]")) { String clean = value.trim(); if (!clean.isEmpty()) tags.add(clean.length() > 40 ? clean.substring(0, 40) : clean); if (tags.size() >= 30) break; }
                         List<String> saved = new ArrayList<>(tags); if (saved.size() > 30) saved = new ArrayList<>(saved.subList(0, 30)); final List<String> finalTags = saved; edit(selected, r -> r.tags = new ArrayList<>(finalTags), "已保存标签");
-                    }).setNegativeButton("取消", null).show();
+                    }).setNegativeButton("取消", null));
             });
         } catch (Exception e) { fail("无法读取标签，请稍后重试"); } });
     }
     private void original(LabRecord selected) {
-        if (selected == null) return;
+        if (!owns(selected)) return;
         try {
             Uri uri = Uri.parse(selected.shareUrl); if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || !(uri.getHost().equalsIgnoreCase("tiktok.com") || uri.getHost().toLowerCase(Locale.ROOT).endsWith(".tiktok.com"))) { LabUi.notice(this, "原视频链接不可用，请在 TikTok 中找到这段视频"); return; }
             startActivity(new Intent(Intent.ACTION_VIEW, uri).setPackage(getPackageName()));
         } catch (Exception e) { LabUi.notice(this, "无法打开原视频，请在 TikTok 中找到这段视频"); }
     }
     private void remove(LabRecord selected, boolean everything) {
+        if(!owns(selected))return;
         if (LabJobs.busy(selected)) { LabUi.notice(this, "请先取消此视频任务，等待停止后再删除"); return; }
-        LabUi.dialog(this, everything ? "删除这条资料？" : "移除离线视频？").setMessage(everything ? "会删除此账号下的字幕、解读、标签、追问和离线视频。" : "字幕、解读、收藏和标签会保留。")
+        showRecordDialog(LabUi.dialog(this, everything ? "删除这条资料？" : "移除离线视频？").setMessage(everything ? "会删除此账号下的字幕、解读、标签、追问和离线视频。" : "字幕、解读、收藏和标签会保留。")
             .setPositiveButton(everything ? "删除" : "移除", (d, w) -> {
+                if(!owns(selected))return;
                 if (LabJobs.busy(selected)) { LabUi.notice(this, "任务正在运行，暂时无法删除"); return; }
                 Context app = getApplicationContext(); Lab.io(() -> {
                     try {
@@ -421,9 +435,10 @@ public final class LabActivity extends Activity {
                         Lab.MAIN.post(() -> { if (!scope.equals(selected.scope) || isFinishing()) return; if (everything && recordId.equals(selected.id)) navigate("library", "", false); else reload(); });
                     } catch (Exception e) { fail("删除失败，请检查存储空间后重试"); }
                 });
-            }).setNegativeButton("取消", null).show();
+            }).setNegativeButton("取消", null));
     }
     private void export(LabRecord selected) {
+        if(!owns(selected))return;
         if (!selected.hasSubtitles()) { LabUi.notice(this, "请先生成字幕"); return; }
         pendingExport = selected.copy(); String name = selected.id.replaceAll("[^a-zA-Z0-9_-]", "_"); if (name.length() > 80) name = name.substring(0, 80);
         try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/x-subrip").putExtra(Intent.EXTRA_TITLE, "Mi-" + name + ".srt"), EXPORT_SRT); }
@@ -449,7 +464,11 @@ public final class LabActivity extends Activity {
         content.addView(toggle("自动显示已有字幕", prefs.getBoolean("auto_captions", true), checked -> prefs.edit().putBoolean("auto_captions", checked).apply()));
         content.addView(LabUi.item(this, "language", "字幕语言", "中文 / 原文", false, () -> {
             int current = prefs.getInt("subtitle_mode", 3); boolean[] selected = {(current & 1) != 0, (current & 2) != 0};
-            LabUi.dialog(this, "字幕语言").setMultiChoiceItems(new String[]{"中文", "原文"}, selected, (d, i, checked) -> selected[i] = checked).setPositiveButton("保存", (d, w) -> { prefs.edit().putInt("subtitle_mode", (selected[0] ? 1 : 0) | (selected[1] ? 2 : 0)).apply(); Lab.refresh(this); }).setNegativeButton("取消", null).show();
+            android.app.AlertDialog dialog=LabUi.dialog(this, "字幕语言").setMultiChoiceItems(new String[]{"中文", "原文"}, selected, (d, i, checked) -> selected[i] = checked).setPositiveButton("保存", null).setNegativeButton("取消", null).create();
+            dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!selected[0]&&!selected[1]){LabUi.notice(this,"请至少保留一种字幕语言");return;}
+                prefs.edit().putInt("subtitle_mode",(selected[0]?1:0)|(selected[1]?2:0)).apply();Lab.refresh(this);dialog.dismiss();
+            }));dialog.show();
         }));
         content.addView(LabUi.item(this, "text_fields", "字幕字号", prefs.getInt("subtitle_font", 18) + " sp", false, () -> slider("字幕字号", "subtitle_font", 12, 30, 18, " sp")));
         content.addView(LabUi.item(this, "palette", "字幕窗不透明度", prefs.getInt("subtitle_opacity", 85) + "%", false, () -> slider("字幕窗不透明度", "subtitle_opacity", 35, 100, 85, "%")));

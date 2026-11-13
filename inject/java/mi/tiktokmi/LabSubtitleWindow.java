@@ -23,6 +23,7 @@ final class LabSubtitleWindow {
     private final Activity activity;
     private final FrameLayout host;
     private final SharedPreferences preferences;
+    private final Runnable dismissed;
     private final Rect bounds = new Rect();
     private LinearLayout card;
     private ScrollView scroll;
@@ -36,9 +37,10 @@ final class LabSubtitleWindow {
     private int languageMode = -1, font = -1, opacity = -1;
     private int left, top, width, height;
 
-    LabSubtitleWindow(Activity activity, FrameLayout host) {
+    LabSubtitleWindow(Activity activity, FrameLayout host, Runnable dismissed) {
         this.activity = activity;
         this.host = host;
+        this.dismissed = dismissed;
         preferences = LabConfig.prefs(activity);
         host.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (card != null && card.getParent() == host) layout();
@@ -104,7 +106,7 @@ final class LabSubtitleWindow {
         grip.setOnTouchListener(gesture(false));
         header.addView(icon("tune", "字幕显示设置", this::settings));
         header.addView(icon("close", "关闭当前视频的字幕窗", () -> {
-            dismissedKey = sourceKey; hide();
+            dismissedKey = sourceKey; hide(); dismissed.run();
         }));
         card.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
 

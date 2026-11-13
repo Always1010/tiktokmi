@@ -53,7 +53,7 @@ final class Lab {
         io(() -> {
             try {
                 LabRecord record = LabStore.remember(app, snapshot);
-                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&Watch.here()==owner)ready.accept(record); });
+                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); });
             } catch (Exception error) {
                 MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing())LabUi.notice(owner,"无法保存资料，请检查存储空间"); });
             }
@@ -66,6 +66,7 @@ final class Lab {
     }
     static boolean internalNavigation(Intent intent){return intent!=null&&NAVIGATION_TOKEN.equals(intent.getStringExtra("mi_lab_navigation"));}
     static void confirmAi(Activity a, LabRecord record, Runnable action) {
+        if (record == null || !record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed()) return;
         boolean configured;
         try { configured=!LabConfig.key(a).isEmpty()&&!LabConfig.model(a).isEmpty(); }
         catch(RuntimeException unavailable){ configured=false; }
@@ -76,7 +77,10 @@ final class Lab {
         if (LabConfig.prefs(a).getBoolean("api_consent",false)) { action.run(); return; }
         LabUi.dialog(a,"使用 OpenAI 处理视频")
                 .setMessage("会先生成或复用双语字幕。所需音频、字幕文字，以及你选择分析的画面会发送到 OpenAI，并产生 API 费用。")
-                .setPositiveButton("继续",(d,w)->{ LabConfig.prefs(a).edit().putBoolean("api_consent",true).apply(); action.run(); })
+                .setPositiveButton("继续",(d,w)->{
+                    if (!record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed()) return;
+                    LabConfig.prefs(a).edit().putBoolean("api_consent",true).apply(); action.run();
+                })
                 .setNegativeButton("取消",null).show();
     }
     static boolean anyBusy() { return LabJobs.anyBusy(); }
