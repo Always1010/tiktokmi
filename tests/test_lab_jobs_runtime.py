@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''package mi.tiktokmi;
 import java.io.*;import java.net.*;import java.util.*;import javax.net.ssl.*;import org.json.*;
 public class Test {
- static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="";
+ static int speech,whisper,speechChunks,translation,analysis;static boolean failSpeech=true,failWhisper,failTranslation=true,failAnalysis=true,badWhisper,expectImages;static String activeId="video",requestedModel="",expectedCredential="test-key",requestedAuthorization="";
  static void check(boolean condition,String what){if(!condition)throw new AssertionError(what);}
  static void done(LabRecord r)throws Exception{long until=System.nanoTime()+5_000_000_000L;while(LabJobs.busy(r)){if(System.nanoTime()>until)throw new AssertionError("job timeout");Thread.sleep(5);}}
  static void reject(JSONObject response)throws Exception{try{LabOpenAi.outputText(response);throw new AssertionError("accepted non-completion");}catch(LabJobs.Failure expected){}}
@@ -28,7 +28,7 @@ public class Test {
   public String getContentType(){return url.getHost().equals("cdn.example")?"video/mp4":"application/json";}
   public int getResponseCode()throws IOException{if(result!=null)return code;try{
    if(url.getHost().equals("cdn.example")){check(getRequestProperty("Authorization")==null,"CDN must not receive API credentials");return 200;}
-   check(url.getHost().equals("api.openai.com"),"only official API receives credentials");check(getRequestProperty("Authorization").equals("Bearer test-key"),"API authorization");
+   check(url.getHost().equals("api.openai.com"),"only official API receives credentials");requestedAuthorization=getRequestProperty("Authorization");check(requestedAuthorization.equals("Bearer "+expectedCredential),"API authorization captures the chosen credential");
    if(url.getPath().endsWith("transcriptions")){
     speech++;String body=posted.toString("UTF-8");boolean timed=body.contains("whisper-1");
     LabRecord started=LabStore.get(context,"account",activeId);check(started.asrModel.equals(timed?"whisper-1":"gpt-transcribe"),"engine persisted before request");
@@ -114,6 +114,18 @@ public class Test {
   LabConfig.keyAvailable=true;failAnalysis=true;
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+2&&LabStore.get(context,snap.scope,snap.id).visualSummary.equals("saved answer")&&!LabJobs.status(snap).equals("已完成"),"failed explicit regeneration preserves the saved summary");
   LabJobs.summarize(context,snap,true,true);done(snap);check(analysis==beforeModel+3&&requestedModel.equals("second-model")&&LabJobs.status(snap).equals("已完成"),"explicit retry uses the new model and reuses subtitles");expectImages=false;
+  java.lang.reflect.Field executorField=LabJobs.class.getDeclaredField("WORKERS");executorField.setAccessible(true);
+  java.util.concurrent.ThreadPoolExecutor executor=(java.util.concurrent.ThreadPoolExecutor)executorField.get(null);
+  java.util.concurrent.CountDownLatch blocked=new java.util.concurrent.CountDownLatch(2),releaseJobs=new java.util.concurrent.CountDownLatch(1);
+  Runnable blocker=()->{blocked.countDown();try{releaseJobs.await();}catch(InterruptedException e){throw new AssertionError(e);}};
+  executor.execute(blocker);executor.execute(blocker);check(blocked.await(2,java.util.concurrent.TimeUnit.SECONDS),"both workers blocked before submission");
+  LabConfig.secret="original-credential";LabConfig.answerModel="original-model";expectedCredential="original-credential";
+  LabJobs.ask(context,snap,"queued snapshot",false);
+  check(LabJobs.anyBusy("account")&&!LabJobs.anyBusy("another-account"),"busy ring respects account scope");
+  LabConfig.secret="new-credential";LabConfig.answerModel="new-model";releaseJobs.countDown();done(snap);
+  check(requestedModel.equals("original-model")&&requestedAuthorization.equals("Bearer original-credential")&&LabJobs.status(snap).equals("已完成"),"queued job keeps credential and model chosen at submission");
+  expectedCredential="new-credential";LabJobs.ask(context,snap,"later snapshot",false);done(snap);
+  check(requestedModel.equals("new-model")&&requestedAuthorization.equals("Bearer new-credential"),"later task uses newly selected configuration");
   LabRecord download=new LabRecord();download.scope="account";download.id="download";download.sources.add("https://cdn.example/video.mp4");LabJobs.download(context,download);done(download);check(LabStore.offline(context,download)&&LabStore.video(context,download).length()==1,"Android 6 compatible download saves media without API credentials");cancellationDuringAttach();
  }
 }'''
@@ -131,7 +143,7 @@ class LabJobsRuntimeTest(unittest.TestCase):
             "android/content/Context.java": """package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public Context getApplicationContext(){return this;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){return new File(root,"cache");}}""",
             "android/os/Looper.java": "package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}",
             "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper l){}public void post(Runnable r){r.run();}}",
-            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return \"test-key\";}static String model(android.content.Context c){return answerModel;}}",
+            "mi/tiktokmi/LabConfig.java": "package mi.tiktokmi;class LabConfig{static boolean keyAvailable=true;static String selected=\"whisper-1\",answerModel=\"test-model\",secret=\"test-key\";static String transcriber(android.content.Context c){return selected;}static String key(android.content.Context c){if(!keyAvailable)throw new IllegalStateException();return secret;}static String model(android.content.Context c){return answerModel;}}",
             "mi/tiktokmi/LabAudio.java": """package mi.tiktokmi;import java.io.*;import java.util.*;import org.json.*;class LabAudio{
              static class Chunk{int id;long startMs,endMs;File file;Chunk(int id,File f){this.id=id;startMs=750+id*10000;endMs=startMs+10000;file=f;}}
              static class Audio{String hash="original-audio-hash";long duration=20750;List<Chunk> chunks;Audio(File f){chunks=Arrays.asList(new Chunk(0,f),new Chunk(1,f));}}

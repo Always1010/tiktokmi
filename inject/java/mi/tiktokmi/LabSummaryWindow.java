@@ -1,0 +1,252 @@
+package mi.tiktokmi;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Rect;
+import android.os.Build;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** Foreground summary reader. Closing it leaves record jobs running. */
+final class LabSummaryWindow {
+    static final String SCREENSHOTS = "summary_include_screenshots";
+    private static LabSummaryWindow current;
+    private static ReturnState returning;
+    private static final class ReturnState {
+        final java.lang.ref.WeakReference<Activity> owner;
+        final LabRecord record;
+        final boolean playback,visual;
+        boolean loading,posted;
+        ReturnState(LabSummaryWindow window) {
+            owner=new java.lang.ref.WeakReference<>(window.activity);record=window.record.copy();
+            playback=window.playbackBound;visual=window.lastVisual;
+        }
+    }
+    private final Activity activity;
+    private final FrameLayout host;
+    private final boolean playbackBound;
+    private final String scope,id;
+    private final Runnable listener=this::load;
+    private final Rect bounds=new Rect();
+    private LinearLayout card;
+    private TextView status,answer;
+    private ImageButton regenerate,retry,cancel,copy;
+    private LabRecord record;
+    private boolean closed,loading,reload,lastVisual,readError;
+    private int left,top,width,height;
+    private long revision;
+    private android.app.AlertDialog confirmation;
+
+    private LabSummaryWindow(Activity a,LabRecord r,boolean playback,boolean visual) {
+        activity=a;record=r.copy();scope=r.scope;id=r.id;playbackBound=playback;lastVisual=visual;
+        host=new FrameLayout(a);host.setClipChildren(false);
+        View decor=a.getWindow().getDecorView();
+        ((ViewGroup)decor).addView(host,new ViewGroup.LayoutParams(-1,-1));
+        host.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->layout());
+        host.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){close();}
+        });
+        create();render();host.post(this::layout);LabJobs.addListener(listener);
+    }
+
+    static void showForPlayback(Activity a,LabRecord r,boolean visual) { show(a,r,true,visual,true); }
+    static void showForRecord(Activity a,LabRecord r) {
+        show(a,r,false,LabConfig.prefs(a).getBoolean(SCREENSHOTS,false),false);
+    }
+    private static void show(Activity a,LabRecord r,boolean playback,boolean visual,boolean generate) {
+        if(a==null||r==null||a.isFinishing()||a.isDestroyed()||Watch.here()!=a||!r.scope.equals(LabPlayback.scope()))return;
+        if(playback&&(!LabPlayback.visible(a)||!r.id.equals(LabPlayback.id())))return;
+        if(!(a.getWindow().getDecorView() instanceof ViewGroup))return;
+        returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual);current=opened;
+        // A saved result from either mode is immediately readable without API setup.
+        if(generate&&!hasSummary(r)&&!LabJobs.busy(r))opened.start(visual,false);
+        opened.load();
+    }
+    static void dismiss(Activity owner) { if(current!=null&&(owner==null||current.activity==owner))current.close(); }
+    static void accountChanged() { returning=null;dismiss(null); }
+    static void playbackChanged() {
+        if(current!=null&&current.playbackBound&&!current.valid())current.close();
+        if(returning!=null&&(!returning.record.scope.equals(LabPlayback.scope())||(returning.playback&&!returning.record.id.equals(LabPlayback.id()))))returning=null;
+        if(returning!=null){Activity owner=returning.owner.get();if(owner!=null&&Watch.here()==owner)restoreAfterReturn(owner);}
+    }
+    static void rememberForReturn(Activity owner) {
+        if(current!=null&&current.activity==owner&&current.valid())returning=new ReturnState(current);
+    }
+    static void restoreAfterReturn(Activity owner) {
+        ReturnState saved=returning;if(saved==null)return;
+        Activity original=saved.owner.get();
+        if(original!=owner){if(original==null||!(owner instanceof LabActivity))returning=null;return;}
+        if(!saved.record.scope.equals(LabPlayback.scope())||owner.isFinishing()||owner.isDestroyed()
+                ||(saved.playback&&!saved.record.id.equals(LabPlayback.id()))){returning=null;return;}
+        if(Watch.here()!=owner)return;
+        if(saved.playback&&!LabPlayback.visible(owner)){
+            if(!saved.posted){saved.posted=true;owner.getWindow().getDecorView().post(()->{
+                if(returning==saved)restoreAfterReturn(owner);
+            });}
+            return;
+        }
+        if(saved.loading)return;saved.loading=true;Context app=owner.getApplicationContext();
+        if(!Lab.enqueue(()->{
+            LabRecord loaded=null;boolean failed=false;
+            try{loaded=LabStore.get(app,saved.record.scope,saved.record.id);}catch(Exception unavailable){failed=true;}
+            LabRecord result=loaded;boolean readFailed=failed;
+            Lab.MAIN.post(()->{
+                saved.loading=false;if(returning!=saved)return;
+                if(readFailed)return;
+                if(result==null){returning=null;return;}
+                Activity restored=saved.owner.get();
+                if(restored==null||restored.isFinishing()||restored.isDestroyed()||!result.scope.equals(LabPlayback.scope())
+                        ||(saved.playback&&!result.id.equals(LabPlayback.id()))){returning=null;return;}
+                if(Watch.here()!=restored||(saved.playback&&!LabPlayback.visible(restored)))return;
+                show(restored,result,saved.playback,saved.visual,false);
+            });
+        }))saved.loading=false;
+    }
+
+    private boolean valid() {
+        return !closed&&!activity.isFinishing()&&!activity.isDestroyed()&&Watch.here()==activity
+                &&scope.equals(LabPlayback.scope())&&(!playbackBound||(id.equals(LabPlayback.id())&&LabPlayback.visible(activity)));
+    }
+    private static boolean hasSummary(LabRecord r) { return !r.summary.isEmpty()||!r.visualSummary.isEmpty(); }
+    private void close() {
+        if(closed)return;closed=true;revision++;LabJobs.removeListener(listener);
+        if(confirmation!=null){confirmation.dismiss();confirmation=null;}
+        if(current==this)current=null;
+        if(host.getParent() instanceof ViewGroup)((ViewGroup)host.getParent()).removeView(host);
+    }
+    private void closeManually() { returning=null;close(); }
+    private void create() {
+        card=LabUi.column(activity);card.setBackground(LabUi.background(activity,LabUi.paper(activity),16));
+        card.setElevation(dp(12));card.setClipToOutline(true);card.setOnClickListener(v->{});
+        LinearLayout header=LabUi.row(activity);
+        TextView title=LabUi.text(activity,"视频总结",15,LabUi.INK);title.setPadding(dp(14),0,0,0);
+        header.addView(title,new LinearLayout.LayoutParams(-2,-1));
+        ImageButton grip=icon("grip","拖动解读窗",()->{});header.addView(grip,new LinearLayout.LayoutParams(0,dp(44),1));
+        grip.setOnTouchListener(gesture(false));title.setOnTouchListener(gesture(false));
+        regenerate=icon("refresh","重新生成解读",this::confirmRegenerate);header.addView(regenerate);
+        header.addView(icon("close","关闭解读窗，后台任务继续",this::closeManually));card.addView(header,new LinearLayout.LayoutParams(-1,dp(48)));
+        card.addView(LabUi.line(activity));
+        ScrollView scroll=new ScrollView(activity);scroll.setFillViewport(true);
+        scroll.setPadding(dp(16),dp(12),dp(16),dp(12));
+        answer=LabUi.text(activity,"",LabBubbleAppearance.summaryFont(activity),LabUi.INK);answer.setTextIsSelectable(true);scroll.addView(answer,new ScrollView.LayoutParams(-1,-2));
+        card.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout footer=LabUi.row(activity);footer.setPadding(dp(12),0,0,0);
+        status=LabUi.text(activity,"",11,LabUi.MUTED);footer.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        copy=icon("copy","复制总结",()->{
+            if(!valid())return;String value=displayedSummary();if(value.isEmpty())return;
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if(clipboard!=null){clipboard.setPrimaryClip(android.content.ClipData.newPlainText("视频总结",value));LabUi.notice(activity,"已复制总结");}
+        });footer.addView(copy);
+        retry=icon("refresh","重试解读",()->{if(readError)load();else start(lastVisual,hasSummary(record));});footer.addView(retry);
+        cancel=icon("close","取消当前任务",this::confirmCancel);footer.addView(cancel);
+        ImageButton resize=icon("resize","拖动调整解读窗大小",()->{});resize.setOnTouchListener(gesture(true));footer.addView(resize);
+        card.addView(footer,new LinearLayout.LayoutParams(-1,dp(48)));
+        host.addView(card,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
+    }
+    private ImageButton icon(String name,String label,Runnable action) {
+        ImageButton b=LabUi.icon(activity,name,label,action);b.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));return b;
+    }
+    private void render() {
+        String kind=LabJobs.kind(record);
+        if(LabJobs.busy(record)&&("visual".equals(kind)||"summary".equals(kind)))lastVisual="visual".equals(kind);
+        boolean busy=LabJobs.busy(record),selectedVisual=lastVisual?!record.visualSummary.isEmpty():record.summary.isEmpty()&&!record.visualSummary.isEmpty();
+        String text=selectedVisual?record.visualSummary:record.summary;
+        if(text.isEmpty())text=busy?"正在处理视频，解读完成后会显示在这里。":"尚无已保存的解读。点击右上角生成。";
+        if(!text.contentEquals(answer.getText()))answer.setText(text);
+        answer.setTextSize(LabBubbleAppearance.summaryFont(activity));copy.setVisibility(hasSummary(record)?View.VISIBLE:View.GONE);
+        String job=LabJobs.status(record);
+        boolean failed=!busy&&(readError||!record.error.isEmpty()||(!job.isEmpty()&&!"已完成".equals(job)));
+        String error=!job.isEmpty()&&!"已完成".equals(job)?job:record.error;
+        status.setText(busy?job+"  "+LabJobs.progress(record)+"%":readError?"暂时无法读取资料，请重试":failed?error:hasSummary(record)?(selectedVisual?"已保存 · 含画面解读":"已保存 · 字幕解读"):job);
+        regenerate.setEnabled(!busy);regenerate.setAlpha(busy?.35f:1f);
+        String description=hasSummary(record)?"重新生成解读":"生成解读";regenerate.setContentDescription(description);
+        if(Build.VERSION.SDK_INT>=26)regenerate.setTooltipText(description);
+        cancel.setVisibility(busy?View.VISIBLE:View.GONE);retry.setVisibility(failed?View.VISIBLE:View.GONE);
+    }
+    private String displayedSummary() {
+        boolean visual=lastVisual?!record.visualSummary.isEmpty():record.summary.isEmpty()&&!record.visualSummary.isEmpty();
+        return visual?record.visualSummary:record.summary;
+    }
+    private void load() {
+        if(!valid()){close();return;}
+        render();if(loading){reload=true;return;}
+        loading=true;reload=false;long token=revision;Context app=activity.getApplicationContext();
+        if(!Lab.enqueue(()->{
+            LabRecord saved=null;boolean failed=false;try{saved=LabStore.get(app,scope,id);}catch(Exception unavailable){failed=true;}
+            LabRecord result=saved;boolean readFailed=failed;
+            Lab.MAIN.post(()->{
+                loading=false;if(closed)return;if(!valid()){close();return;}
+                if(token==revision){
+                    readError=readFailed;
+                    if(!readFailed){if(result==null){close();return;}record=result;}
+                    render();
+                }
+                if(reload){reload=false;load();}
+            });
+        })){loading=false;readError=true;render();}
+    }
+    private void start(boolean visual,boolean regenerateSaved) {
+        if(!valid()||LabJobs.busy(record))return;
+        final LabRecord selected=record.copy();final long token=revision;
+        Lab.confirmAi(activity,selected,()->{
+            if(!valid()||token!=revision||LabJobs.busy(selected))return;
+            lastVisual=visual;LabJobs.summarize(activity,selected,visual,regenerateSaved);render();load();
+        });
+    }
+    private void confirmRegenerate() {
+        if(!valid()||LabJobs.busy(record))return;
+        boolean visual=LabConfig.prefs(activity).getBoolean(SCREENSHOTS,false);
+        if(!hasSummary(record)){start(visual,false);return;}
+        long token=revision;
+        confirmation=LabUi.dialog(activity,"重新生成解读？")
+                .setMessage((visual?"将附带视频截图，":"将使用已保存字幕，")+"再次调用 OpenAI 并产生 API 费用。成功后替换对应解读，失败会保留已有内容。")
+                .setNegativeButton("取消",null).setPositiveButton("重新生成",(d,w)->{
+                    if(valid()&&token==revision)start(visual,true);
+                }).create();confirmation.show();
+    }
+    private void confirmCancel() {
+        if(!valid()||!LabJobs.busy(record))return;long token=revision;
+        confirmation=LabUi.dialog(activity,"取消当前任务？").setMessage("已完成的字幕与解读会保留。关闭解读窗不会取消任务。")
+                .setNegativeButton("继续任务",null).setPositiveButton("取消任务",(d,w)->{
+                    if(valid()&&token==revision){LabJobs.cancel(record);render();}
+                }).create();confirmation.show();
+    }
+    private int dp(float value) { return LabUi.dp(activity,value); }
+    private void layout() {
+        if(closed||host.getWidth()==0||host.getHeight()==0)return;
+        host.getWindowVisibleDisplayFrame(bounds);int[] origin=new int[2];host.getLocationOnScreen(origin);
+        bounds.offset(-origin[0],-origin[1]);bounds.intersect(0,0,host.getWidth(),host.getHeight());
+        if(bounds.width()<=0||bounds.height()<=0)bounds.set(0,0,host.getWidth(),host.getHeight());
+        if(width==0){width=Math.min(dp(340),bounds.width());height=Math.min(dp(340),bounds.height());
+            left=bounds.left+(bounds.width()-width)/2;top=bounds.top+Math.max(0,(bounds.height()-height)/3);}
+        width=clamp(width,Math.min(dp(260),bounds.width()),bounds.width());
+        height=clamp(height,Math.min(dp(220),bounds.height()),bounds.height());
+        left=clamp(left,bounds.left,bounds.right-width);top=clamp(top,bounds.top,bounds.bottom-height);
+        FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)card.getLayoutParams();
+        if(params.width!=width||params.height!=height||params.leftMargin!=left||params.topMargin!=top){
+            params.width=width;params.height=height;params.leftMargin=left;params.topMargin=top;card.setLayoutParams(params);
+        }
+    }
+    private static int clamp(int n,int min,int max) { return Math.max(min,Math.min(max,n)); }
+    private View.OnTouchListener gesture(boolean resize) {
+        return new View.OnTouchListener(){float downX,downY;int x,y,w,h;boolean moved;
+            public boolean onTouch(View v,MotionEvent e){
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=e.getRawX();downY=e.getRawY();x=left;y=top;w=width;h=height;moved=false;host.requestDisallowInterceptTouchEvent(true);return true;}
+                if(e.getActionMasked()==MotionEvent.ACTION_MOVE){int dx=Math.round(e.getRawX()-downX),dy=Math.round(e.getRawY()-downY);
+                    if(!moved&&Math.hypot(dx,dy)<ViewConfiguration.get(activity).getScaledTouchSlop())return true;moved=true;
+                    if(resize){width=w+dx;height=h+dy;}else{left=x+dx;top=y+dy;}layout();return true;}
+                if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){host.requestDisallowInterceptTouchEvent(false);if(!moved&&e.getActionMasked()==MotionEvent.ACTION_UP)v.performClick();return true;}
+                return false;
+            }
+        };
+    }
+}

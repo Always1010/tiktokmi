@@ -124,6 +124,7 @@ public class FrameLayout extends ViewGroup{
   child.layout(x,0,x+w,h);}}
 }
 """,
+    "android/widget/CheckBox.java": "package android.widget;public class CheckBox extends android.view.View{public CheckBox(android.content.Context c){super(c);}public interface Change{void changed(CheckBox b,boolean value);}public void setText(String s){}public void setChecked(boolean b){}public void setEnabled(boolean b){}public void setOnCheckedChangeListener(Change c){}}",
     "android/widget/ImageButton.java": "package android.widget;public class ImageButton extends android.view.View{public ImageButton(android.content.Context c){super(c);}}",
     "android/widget/ScrollView.java": "package android.widget;public class ScrollView extends FrameLayout{public ScrollView(android.content.Context c){super(c);}public void setFillViewport(boolean v){}public void setVerticalScrollBarEnabled(boolean v){}}",
     "android/view/WindowManager.java": """package android.view;
@@ -185,10 +186,13 @@ class LabPlayback{static boolean showing;static boolean visible(android.app.Acti
     "mi/tiktokmi/LabCaptionState.java": "package mi.tiktokmi;class LabCaptionState{void set(String key,boolean value){}void select(String key){}void clear(){}boolean wanted(String key,boolean fallback){return false;}}",
     "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){}void hide(){}void restore(){}boolean isVisible(){return false;}void render(LabRecord r,long p,long d,boolean playing){}}",
     "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="account",id="video";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return false;}boolean bilingualComplete(){return false;}}',
-    "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean busy(LabRecord r){return false;}static void download(android.app.Activity a,LabRecord r){}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){}}",
+    "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean anyBusy(String scope){return false;}static boolean busy(LabRecord r){return false;}static void download(android.app.Activity a,LabRecord r){}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){}}",
     "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int reads,updates;static LabRecord get(android.content.Context c,String scope,String id){reads++;return new LabRecord();}static LabRecord remember(android.content.Context c,LabRecord r){return r;}static LabRecord update(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){updates++;LabRecord record=new LabRecord();action.accept(record);return record;}}",
+    "mi/tiktokmi/LabBubbleView.java": "package mi.tiktokmi;class LabBubbleView extends android.widget.ImageButton{LabBubbleView(android.content.Context c,Runnable action){super(c);setOnClickListener(v->action.run());}void appearance(int size,int opacity){}void working(boolean working){}void stop(){}}",
+    "mi/tiktokmi/LabBubbleAppearance.java": "package mi.tiktokmi;class LabBubbleAppearance{static int size(android.content.Context c){return 36;}static int opacity(android.content.Context c){return 75;}static int touchSize(android.content.Context c){return 48;}}",
+    "mi/tiktokmi/LabSummaryWindow.java": 'package mi.tiktokmi;class LabSummaryWindow{static final String SCREENSHOTS="summary_include_screenshots";static void dismiss(android.app.Activity a){}static void accountChanged(){}static void playbackChanged(){}static void showForPlayback(android.app.Activity a,LabRecord r,boolean visual){}}',
     "mi/tiktokmi/LabMenuAppearance.java": "package mi.tiktokmi;class LabMenuAppearance{int cornerRadiusDp=24,blurStrength;float scale(){return 1;}int blurRadiusDp(){return 0;}int effectiveDimPercent(boolean blur){return 0;}static LabMenuAppearance read(android.content.Context c){return new LabMenuAppearance();}}",
-    "mi/tiktokmi/LabMenuView.java": "package mi.tiktokmi;class LabMenuView{static android.view.View create(android.content.Context c,LabMenuAppearance a,String[] icons,String[] labels,Runnable[] actions){return new android.view.View(c);}static int preferredWidth(android.content.Context c,LabMenuAppearance a){return 252;}}",
+    "mi/tiktokmi/LabMenuView.java": "package mi.tiktokmi;class LabMenuView{static android.view.View create(android.content.Context c,LabMenuAppearance a,String[] icons,String[] labels,Runnable[] actions,android.widget.CheckBox footer){return new android.view.View(c);}static int preferredWidth(android.content.Context c,LabMenuAppearance a){return 252;}}",
 }
 
 HARNESS = r'''package mi.tiktokmi;
@@ -212,7 +216,7 @@ public class Test{
  static float[] bounds(){int[] origin=new int[2];host.getLocationOnScreen(origin);android.graphics.Rect r=decor.visibleFrame;
   float l=Math.max(0,r.left-origin[0]),t=Math.max(0,r.top-origin[1]);
   return new float[]{l,t,Math.max(l,Math.min(host.width,r.right-origin[0])-ball.width),Math.max(t,Math.min(host.height,r.bottom-origin[1])-ball.height)};}
- static void inside(String message){float[] b=bounds();check(ball.width==46&&ball.height==46,"visible ball must be measured");check(Float.isFinite(ball.getX())&&Float.isFinite(ball.getY())&&ball.getX()>=b[0]-.01&&ball.getY()>=b[1]-.01&&ball.getX()<=b[2]+.01&&ball.getY()<=b[3]+.01,message+": "+ball.getX()+","+ball.getY());}
+ static void inside(String message){float[] b=bounds();check(ball.width==48&&ball.height==48,"visible ball must be measured");check(Float.isFinite(ball.getX())&&Float.isFinite(ball.getY())&&ball.getX()>=b[0]-.01&&ball.getY()>=b[1]-.01&&ball.getX()<=b[2]+.01&&ball.getY()<=b[3]+.01,message+": "+ball.getX()+","+ball.getY());}
  static void event(int action,float x,float y){check(ball.dispatchTouchEvent(new MotionEvent(action,x,y)),"touch consumed");}
  static void drag(float x,float y,int terminal){float ox=ball.getX(),oy=ball.getY();event(MotionEvent.ACTION_DOWN,100,200);event(MotionEvent.ACTION_MOVE,100+x-ox,200+y-oy);
   float movedX=ball.getX(),movedY=ball.getY();pass();near(ball.getX(),movedX,"layout during drag keeps x");near(ball.getY(),movedY,"layout during drag keeps y");

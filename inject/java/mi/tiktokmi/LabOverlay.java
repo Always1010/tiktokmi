@@ -25,11 +25,12 @@ final class LabOverlay {
     private static final LabCaptionState CAPTIONS = new LabCaptionState();
     private final Activity activity;
     private final FrameLayout host;
-    private final ImageButton bubble;
+    private final LabBubbleView bubble;
     private final LabSubtitleWindow subtitles;
-    private final Runnable listener = this::load;
+    private final Runnable listener = this::jobsChanged;
     private final ViewTreeObserver.OnGlobalLayoutListener geometryListener = this::placeBubble;
     private Dialog menu;
+    private android.widget.CheckBox screenshotOption;
     private java.util.function.Consumer<Boolean> blurListener;
     private String selectedKey = "";
     private LabRecord record;
@@ -40,11 +41,10 @@ final class LabOverlay {
         activity=a; host=new FrameLayout(a); host.setClipChildren(false);
         host.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         decor.addView(host,new ViewGroup.LayoutParams(-1,-1));
-        bubble=LabUi.icon(a,"language","打开 Mi 实验室",this::toggleMenu);
-        GradientDrawable background=LabUi.background(a,LabUi.DARK,18);
-        background.setStroke(LabUi.dp(a,1),0xFF454545); bubble.setBackground(background);
-        bubble.setElevation(LabUi.dp(a,5));
-        FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(LabUi.dp(a,46),LabUi.dp(a,46),Gravity.TOP|Gravity.LEFT);
+        bubble=new LabBubbleView(a,this::toggleMenu);
+        bubble.appearance(LabBubbleAppearance.size(a),LabBubbleAppearance.opacity(a));
+        int touch=LabUi.dp(a,LabBubbleAppearance.touchSize(a));
+        FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(touch,touch,Gravity.TOP|Gravity.LEFT);
         host.addView(bubble,size); installDrag();
         subtitles=new LabSubtitleWindow(a,host,()->CAPTIONS.set(selectedKey,false));
         host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{ if(r-l!=or-ol||b-t!=ob-ot)closeMenu(); });
@@ -68,16 +68,18 @@ final class LabOverlay {
         if(current==null||(a!=null&&current.activity!=a))return;
         LabOverlay old=current;current=null;old.revision++;
         if(old.host.getViewTreeObserver().isAlive())old.host.getViewTreeObserver().removeOnGlobalLayoutListener(old.geometryListener);
-        LabJobs.removeListener(old.listener);old.closeMenu();old.subtitles.hide();
+        LabJobs.removeListener(old.listener);old.bubble.stop();old.closeMenu();old.subtitles.hide();LabSummaryWindow.dismiss(old.activity);
         if(old.host.getParent() instanceof ViewGroup)((ViewGroup)old.host.getParent()).removeView(old.host);
     }
     static void accountChanged() {
         CAPTIONS.clear();
+        LabSummaryWindow.accountChanged();
         if(current==null)return;
         current.revision++;current.selectedKey="";current.record=null;
         current.closeMenu();current.subtitles.hide();current.update();
     }
     static void playbackChanged() {
+        LabSummaryWindow.playbackChanged();
         CAPTIONS.select(LabPlayback.id().isEmpty()?"":LabPlayback.scope()+":"+LabPlayback.id());
         try{if(current!=null)current.update();}
         catch(RuntimeException unavailable){detach(null);}
@@ -87,14 +89,21 @@ final class LabOverlay {
         if(current!=this||activity.isFinishing())return;
         boolean visible=Lab.enabled()&&LabPlayback.visible(activity);
         bubble.setVisibility(visible?View.VISIBLE:View.GONE);
+        bubble.working(visible&&LabJobs.anyBusy(LabPlayback.scope()));
         if(!visible){closeMenu();subtitles.hide();return;}
         String key=LabPlayback.scope()+":"+LabPlayback.id();
         CAPTIONS.select(key);
         if(!key.equals(selectedKey)){
-            revision++;selectedKey=key;record=null;closeMenu();subtitles.hide();subtitles.restore();load();
+            revision++;selectedKey=key;record=null;closeMenu();LabSummaryWindow.dismiss(activity);subtitles.hide();subtitles.restore();load();
         }
         else if(reload&&!loading)load();
         renderSubtitles();
+    }
+    private void jobsChanged() {
+        if(current!=this)return;
+        bubble.working(bubble.getVisibility()==View.VISIBLE&&LabJobs.anyBusy(LabPlayback.scope()));
+        refreshMenuState();
+        load();
     }
     private void renderSubtitles() {
         boolean wanted=CAPTIONS.wanted(selectedKey,LabConfig.autoCaptions(activity));
@@ -113,13 +122,19 @@ final class LabOverlay {
             Lab.MAIN.post(()->{
                 loading=false;
                 if(current!=this)return;
-                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;renderSubtitles();if(menu!=null)rebuildMenu();}
+                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;renderSubtitles();refreshMenuState();}
                 if(reload||token!=revision){reload=false;load();}
             });
         })){loading=false;reload=true;}
     }
     private void toggleMenu() { if(menu==null)rebuildMenu();else closeMenu(); }
-    private void closeMenu() { Dialog open=menu;menu=null;removeBlurListener();if(open!=null)open.dismiss();bubble.setContentDescription("打开 Mi 实验室"); }
+    private void closeMenu() { Dialog open=menu;menu=null;screenshotOption=null;removeBlurListener();if(open!=null)open.dismiss();bubble.setContentDescription("打开 Mi 实验室"); }
+    private void refreshMenuState() {
+        if(menu==null||screenshotOption==null)return;
+        boolean busy=record!=null&&LabJobs.busy(record);
+        screenshotOption.setEnabled(!busy);
+        screenshotOption.setText(busy?"附带视频截图（当前任务选项已固定）":"附带视频截图");
+    }
     private void rebuildMenu() {
         if(activity.isFinishing()||activity.isDestroyed()||host.getWidth()==0)return;
         ArrayList<String> icons=new ArrayList<>(),labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
@@ -127,19 +142,24 @@ final class LabOverlay {
         String captions=record!=null&&record.bilingualComplete()?(subtitles.isVisible()?"隐藏字幕":"显示字幕"):
                 record!=null&&record.hasSubtitles()?"继续生成字幕":"生成双语字幕";
         tile(icons,labels,actions,"captions",captions,this::captions);
-        tile(icons,labels,actions,"article","AI 解读",()->{closeMenu();Lab.current(activity,r->Lab.open(activity,"ai",r));});
+        tile(icons,labels,actions,"article","AI 总结",()->{
+            final boolean visual=LabConfig.prefs(activity).getBoolean(LabSummaryWindow.SCREENSHOTS,false);
+            closeMenu();Lab.current(activity,r->{
+                if(current==this&&r.key().equals(selectedKey))LabSummaryWindow.showForPlayback(activity,r,visual);
+            });
+        });
         tile(icons,labels,actions,"star",record!=null&&record.favorite?"取消收藏":"加入收藏",this::favorite);
         tile(icons,labels,actions,"download","离线保存",()->{closeMenu();Lab.current(activity,r->{LabJobs.download(activity,r);LabUi.notice(activity,"已加入下载任务");load();});});
         tile(icons,labels,actions,"folder","我的资料库",()->{closeMenu();Lab.open(activity,"library",null);});
         tile(icons,labels,actions,"tune","实验设置",()->{closeMenu();Lab.open(activity,"settings",null);});
-        tile(icons,labels,actions,"palette","菜单外观",()->{closeMenu();Lab.open(activity,"appearance",null);});
-        tile(icons,labels,actions,"visibility_off","隐藏浮球",()->{
-            closeMenu();LabConfig.prefs(activity).edit().putBoolean("bubble_visible",false).apply();
-            LabOverlay.detach(activity);LabUi.notice(activity,"可在 Mi 设置中重新显示浮球");
-        });
-        if(busy)tile(icons,labels,actions,"close","取消任务",()->{LabRecord selected=record;closeMenu();if(selected!=null)LabJobs.cancel(selected);});
         LabMenuAppearance appearance=LabMenuAppearance.read(activity);
-        View grid=LabMenuView.create(activity,appearance,icons.toArray(new String[0]),labels.toArray(new String[0]),actions.toArray(new Runnable[0]));
+        android.widget.CheckBox screenshots=new android.widget.CheckBox(activity);
+        screenshotOption=screenshots;
+        screenshots.setText(busy?"附带视频截图（当前任务选项已固定）":"附带视频截图");
+        screenshots.setChecked(LabConfig.prefs(activity).getBoolean(LabSummaryWindow.SCREENSHOTS,false));
+        screenshots.setEnabled(!busy);
+        screenshots.setOnCheckedChangeListener((button,checked)->LabConfig.prefs(activity).edit().putBoolean(LabSummaryWindow.SCREENSHOTS,checked).apply());
+        View grid=LabMenuView.create(activity,appearance,icons.toArray(new String[0]),labels.toArray(new String[0]),actions.toArray(new Runnable[0]),screenshots);
         android.graphics.Rect visible=new android.graphics.Rect();host.getWindowVisibleDisplayFrame(visible);
         int inset=LabUi.dp(activity,8),width=Math.max(1,Math.min(LabMenuView.preferredWidth(activity,appearance),visible.width()-2*inset));
         grid.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
@@ -151,7 +171,7 @@ final class LabOverlay {
             dialog=new Dialog(activity,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);dialog.setCanceledOnTouchOutside(true);
             Dialog opened=dialog;
-            dialog.setOnDismissListener(ignored->{if(menu==opened){menu=null;removeBlurListener();}bubble.setContentDescription("打开 Mi 实验室");});
+            dialog.setOnDismissListener(ignored->{if(menu==opened){menu=null;screenshotOption=null;removeBlurListener();}bubble.setContentDescription("打开 Mi 实验室");});
             menu=dialog;
         }
         dialog.setContentView(scroll);Window window=dialog.getWindow();

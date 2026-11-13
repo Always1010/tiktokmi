@@ -190,6 +190,13 @@ final class LabUi {
                 else if (kind.equals("more")) { p.setStyle(Paint.Style.FILL); for(int x=5;x<=19;x+=7)c.drawCircle(x,12,1.4f,p); }
                 else if (kind.equals("grip")) { p.setStyle(Paint.Style.FILL); for(int x=9;x<=15;x+=6)for(int y=7;y<=17;y+=5)c.drawCircle(x,y,.9f,p); }
                 else if (kind.equals("resize")) { c.drawLine(8,20,20,8,p); c.drawLine(14,20,20,14,p); }
+                else if (kind.equals("refresh")) { c.drawArc(new RectF(4,4,20,20),35,285,false,p);path(c,new float[]{20,3,20,8,15,8}); }
+                else if (kind.equals("copy")) { c.drawRoundRect(new RectF(8,8,21,21),2,2,p);path(c,new float[]{16,8,16,3,3,3,3,16,8,16}); }
+                else if (kind.equals("add")) { c.drawLine(12,4,12,20,p);c.drawLine(4,12,20,12,p); }
+                else if (kind.equals("key")) { c.drawCircle(8,8,5,p);path(c,new float[]{12,12,21,21});path(c,new float[]{16,16,19,13});path(c,new float[]{19,19,22,16}); }
+                else if (kind.equals("edit")) { path(c,new float[]{4,15,16,3,21,8,9,20,3,21,4,15,9,20});path(c,new float[]{13,6,18,11}); }
+                else if (kind.equals("delete")) { path(c,new float[]{3,6,21,6});path(c,new float[]{9,6,9,3,15,3,15,6});path(c,new float[]{5,6,6,21,18,21,19,6});c.drawLine(10,10,10,17,p);c.drawLine(14,10,14,17,p); }
+                else if (kind.equals("chat")) { path(c,new float[]{3,4,21,4,21,17,10,17,4,21,4,17,3,17,3,4});c.drawLine(7,9,17,9,p);c.drawLine(7,13,14,13,p); }
                 else if (kind.equals("send")) { path(c,new float[]{3,3,21,12,3,21,7,12,3,3}); c.drawLine(7,12,21,12,p); }
                 else if (kind.equals("downloaded")) { c.drawLine(12,3,12,15,p); path(c,new float[]{7,11,12,16,17,11}); path(c,new float[]{4,17,4,21,20,21,20,17}); }
                 else if (kind.equals("storage")) { c.drawRoundRect(new RectF(3,5,21,20),2,2,p);c.drawLine(3,14,21,14,p);c.drawCircle(7,17,0.6f,p); }

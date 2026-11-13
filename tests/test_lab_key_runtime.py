@@ -103,6 +103,31 @@ public class Test{
   TestKeyStore.keys.clear();try{LabConfig.key(c);throw new AssertionError();}catch(LabConfig.KeyStorageException expected){}
   LabConfig.saveKey(c,secret);check(LabConfig.key(c).equals(secret),"missing Keystore key can be recreated on explicit save");
   LabConfig.saveKey(c,"");check(!file.exists()&&!temp.exists()&&LabConfig.key(c).isEmpty(),"explicit deletion removes saved ciphertext");
+  LabConfig.saveKey(c,secret);LabConfig.Profiles migrated=LabConfig.profiles(c);
+  check(migrated.entries.size()==1&&migrated.selectedName().equals("默认 API")&&LabConfig.key(c).equals(secret),"legacy key migrates losslessly into selected default profile");
+  File vault=new File(file.getParentFile(),"profiles.enc");check(vault.isFile()&&!file.exists(),"migration retires legacy only after vault is durable");
+  String firstId=migrated.active,secondId=LabConfig.saveProfile(c,"","工作 API","arbitrary second key");
+  check(LabConfig.profiles(c).entries.size()==2&&LabConfig.key(c).equals(secret),"adding second profile retains current selection");
+  check(!new String(Files.readAllBytes(vault.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1).contains("arbitrary second key")&&c.getSharedPreferences("mi_lab",0).values.isEmpty(),"vault and preferences contain no plaintext secrets");
+  LabConfig.selectProfile(c,secondId);check(LabConfig.key(c).equals("arbitrary second key"),"explicit switch changes shared credential");
+  byte[] beforeDuplicate=Files.readAllBytes(vault.toPath());
+  try{LabConfig.saveProfile(c,"","工作 API","duplicate add secret");throw new AssertionError("duplicate name accepted");}catch(LabConfig.KeyStorageException expected){check(expected.getMessage().contains("同名"),"duplicate add reports name conflict");}
+  try{LabConfig.saveProfile(c,secondId,"默认 API","duplicate edit secret");throw new AssertionError("duplicate edit name accepted");}catch(LabConfig.KeyStorageException expected){}
+  check(Arrays.equals(beforeDuplicate,Files.readAllBytes(vault.toPath()))&&LabConfig.key(c).equals("arbitrary second key")&&LabConfig.profiles(c).entries.size()==2,"duplicate add and edit retain encrypted profiles, current selection, and original key");
+  LabConfig.saveProfile(c,secondId,"工作 API","");check(LabConfig.key(c).equals("arbitrary second key"),"same profile can retain its existing name");
+  LabConfig.saveProfile(c,secondId,"重命名","");check(LabConfig.key(c).equals("arbitrary second key"),"blank edit preserves existing secret");
+  LabConfig.deleteProfile(c,secondId);check(LabConfig.profiles(c).entries.size()==1&&LabConfig.key(c).isEmpty(),"deleting active never silently selects another");
+  LabConfig.selectProfile(c,firstId);check(LabConfig.key(c).equals(secret),"remaining profile can be selected explicitly");
+  byte[] prior=Files.readAllBytes(vault.toPath());TestKeyStore.readsUntilFailure=2;
+  try{LabConfig.saveProfile(c,firstId,"default","new secret");throw new AssertionError();}catch(LabConfig.KeyStorageException expected){}
+  TestKeyStore.readsUntilFailure=-1;check(Arrays.equals(prior,Files.readAllBytes(vault.toPath()))&&LabConfig.key(c).equals(secret),"failed vault readback preserves previous profiles");
+  byte[] broken=prior.clone();broken[broken.length-1]^=1;Files.write(vault.toPath(),broken);
+  try{LabConfig.profiles(c);throw new AssertionError("corrupt vault accepted");}catch(LabConfig.KeyStorageException expected){}
+  LabConfig.resetProfiles(c);check(LabConfig.profiles(c).entries.isEmpty()&&LabConfig.key(c).isEmpty(),"explicit reset recovers a corrupt vault without reviving legacy credentials");
+  String recovered=LabConfig.saveProfile(c,"","Recovered","recover-key");check(LabConfig.key(c).equals("recover-key"),"new credential can be saved after reset");
+  TestKeyStore.keys.clear();try{LabConfig.profiles(c);throw new AssertionError();}catch(LabConfig.KeyStorageException expected){}
+  LabConfig.resetProfiles(c);check(LabConfig.profiles(c).entries.isEmpty(),"explicit reset also recovers a missing Keystore key");
+
  }
 }'''.replace("c.prefs.values", 'c.getSharedPreferences("mi_lab",0).values'),
         }
@@ -111,51 +136,47 @@ public class Test{
         self.run_java(sources, "mi.tiktokmi.Test")
 
     def test_visible_save_action_retry_empty_input_and_stale_completion(self):
-        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
-        settings = method(source, "private void buildSettings(")
-        self.assertIn('save.setText("保存密钥与配置")', settings)
-        self.assertLess(settings.index("content.addView(keyField)"), settings.index("content.addView(actions)"))
-        self.assertLess(settings.index("content.addView(actions)"), settings.index("content.addView(model.view())"))
-        self.assertIn("saveApiSettings(input, model, keyStatus, save, remove, false)", settings)
-        self.assertIn("revision == keyRevision", settings)
-        activity = '''package mi.tiktokmi;import android.content.*;import android.view.*;import android.widget.*;
-public class LabActivity extends Context{
- String scope="one",page="settings";int generation,keyRevision;
- boolean active(int ticket,String owner){return ticket==generation&&scope.equals(owner)&&LabPlayback.scope().equals(owner);}
-''' + method(source, "private void saveApiSettings(") + r'''
+        source = (ROOT / "inject/java/mi/tiktokmi/LabApiSettings.java").read_text()
+        self.assertIn('save.setText("保存 API")', source)
+        self.assertIn('secret.setSaveEnabled(false)', source)
+        self.assertIn('未测试连接', source)
+        activity = '''package mi.tiktokmi;import android.content.*;import android.widget.*;
+public class LabApiSettings{
+ Context activity=new Context();String owner="one";boolean saving,loaded=true,valid=true;int returned;
+ EditText name=new EditText(),secret=new EditText();String originalName="";
+ Runnable saved=()->returned++;boolean current(){return valid&&owner.equals(LabPlayback.scope());}
+''' + method(source, "private void save(") + r'''
  static void check(boolean v,String message){if(!v)throw new AssertionError(message);}
  public static void main(String[] args){
-  LabActivity a=new LabActivity();EditText input=new EditText();TextView status=new TextView();View save=new View(),remove=new View();LabModelPicker model=new LabModelPicker();
-  input.setText("test-secret");LabConfig.failure=true;a.saveApiSettings(input,model,status,save,remove,false);
-  check(!save.isEnabled()&&!remove.isEnabled()&&!input.isEnabled()&&input.getText().equals("test-secret"),"saving retains masked input and prevents overlapping mutations");
-  a.saveApiSettings(input,model,status,save,remove,false);check(Lab.queue.size()==1,"duplicate click does not enqueue a second save");Lab.flush();
-  check(input.getText().equals("test-secret")&&save.isEnabled()&&remove.isEnabled()&&input.isEnabled(),"failed save retains input for retry");
-  LabConfig.failure=false;a.saveApiSettings(input,model,status,save,remove,false);Lab.flush();
-  check(input.getText().isEmpty()&&LabConfig.secret.equals("test-secret")&&status.getText().contains("加密保存"),"successful save clears input and reports encrypted storage");
-  a.saveApiSettings(input,model,status,save,remove,false);Lab.flush();check(LabConfig.secret.equals("test-secret"),"blank input preserves existing key");
-  a.saveApiSettings(input,model,status,save,remove,true);Lab.flush();check(LabConfig.secret.isEmpty()&&status.getText().contains("已删除"),"delete is explicit");
-  a.saveApiSettings(input,model,status,save,remove,false);Lab.flush();check(status.getText().contains("尚未填写"),"empty first save does not imply API readiness");
-  Lab.accept=false;input.setText("retry");a.saveApiSettings(input,model,status,save,remove,false);
-  check(save.isEnabled()&&input.isEnabled()&&input.getText().equals("retry")&&status.getText().contains("未执行"),"queue rejection permits retry and never leaves a stuck spinner");Lab.accept=true;
-  a.saveApiSettings(input,model,status,save,remove,false);a.generation++;Lab.flush();check(input.getText().equals("retry"),"stale completion cannot clear another screen's input");
-  save.setEnabled(true);input.setText("other");a.saveApiSettings(input,model,status,save,remove,false);LabPlayback.owner="two";Lab.flush();check(LabConfig.secret.equals("retry"),"account switch rejects queued change");
+  LabApiSettings a=new LabApiSettings();TextView status=new TextView();Button save=new Button();
+  a.name.setText("我的 API");a.secret.setText("test-secret");LabConfig.failure=true;a.save("",save,status);
+  check(!save.isEnabled()&&!a.name.isEnabled()&&!a.secret.isEnabled()&&a.secret.getText().equals("test-secret"),"saving retains masked input and prevents overlapping saves");
+  a.save("",save,status);check(Lab.queue.size()==1,"duplicate click does not queue another save");Lab.flush();
+  check(a.secret.getText().equals("test-secret")&&save.isEnabled()&&a.name.isEnabled()&&a.returned==0,"failure preserves input and editor for retry");
+  LabConfig.failure=false;a.save("",save,status);Lab.flush();
+  check(a.secret.getText().isEmpty()&&LabConfig.secret.equals("test-secret")&&a.returned==1&&status.getText().contains("未测试连接"),"successful encrypted save returns list without claiming connection success");
+  a.save("existing",save,status);Lab.flush();check(LabConfig.secret.equals("test-secret"),"blank edit preserves existing secret");
+  a.save("",save,status);check(Lab.queue.isEmpty()&&status.getText().contains("请填写 API Key"),"empty add does not imply API readiness");
+  Lab.accept=false;a.secret.setText("retry");a.save("",save,status);
+  check(save.isEnabled()&&a.secret.isEnabled()&&a.secret.getText().equals("retry")&&status.getText().contains("未执行"),"queue rejection restores usable input");Lab.accept=true;
+  a.save("",save,status);a.valid=false;Lab.flush();check(a.secret.getText().equals("retry"),"stale completion cannot clear new screen input");
+  a.valid=true;a.saving=false;save.setEnabled(true);a.secret.setText("other");a.save("",save,status);LabPlayback.owner="two";Lab.flush();check(LabConfig.secret.equals("retry"),"account change rejects queued mutation");
  }
 }'''
         sources = {
-            "mi/tiktokmi/LabActivity.java": activity,
+            "mi/tiktokmi/LabApiSettings.java": activity,
             "android/content/Context.java": CONTEXT,
             "android/content/SharedPreferences.java": PREFS,
             "android/view/View.java": 'package android.view;public class View{boolean enabled=true;public void setEnabled(boolean v){enabled=v;}public boolean isEnabled(){return enabled;}}',
             "android/widget/TextView.java": 'package android.widget;public class TextView extends android.view.View{String text="";public void setText(String s){text=s;}public String getText(){return text;}}',
             "android/widget/EditText.java": 'package android.widget;public class EditText extends TextView{}',
+            "android/widget/Button.java": 'package android.widget;public class Button extends TextView{}',
             "mi/tiktokmi/Lab.java": '''package mi.tiktokmi;class Lab{static boolean accept=true;static java.util.List<Runnable> queue=new java.util.ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;queue.add(r);return true;}static void flush(){while(!queue.isEmpty())queue.remove(0).run();}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}}''',
-            "mi/tiktokmi/LabConfig.java": '''package mi.tiktokmi;class LabConfig{static String secret="";static boolean failure;static class KeyStorageException extends IllegalStateException{KeyStorageException(String m){super(m);}}static void saveKey(android.content.Context c,String s){if(failure)throw new KeyStorageException("save failed");secret=s;}static String key(android.content.Context c){return secret;}static android.content.SharedPreferences prefs(android.content.Context c){return c.getSharedPreferences("mi_lab",0);}}''',
-            "mi/tiktokmi/LabModelPicker.java": 'package mi.tiktokmi;class LabModelPicker{String selectedModel(){return "test-model";}}',
-            "mi/tiktokmi/LabModels.java": (ROOT / "inject/java/mi/tiktokmi/LabModels.java").read_text(),
+            "mi/tiktokmi/LabConfig.java": '''package mi.tiktokmi;class LabConfig{static String secret="";static boolean failure;static class KeyStorageException extends IllegalStateException{KeyStorageException(String m){super(m);}}static void saveProfile(android.content.Context c,String id,String name,String value){if(failure)throw new KeyStorageException("save failed");if(!value.isEmpty())secret=value;}}''',
             "mi/tiktokmi/LabUi.java": 'package mi.tiktokmi;class LabUi{static void notice(android.content.Context c,String s){}}',
             "mi/tiktokmi/LabPlayback.java": 'package mi.tiktokmi;class LabPlayback{static String owner="one";static String scope(){return owner;}}',
         }
-        self.run_java(sources, "mi.tiktokmi.LabActivity")
+        self.run_java(sources, "mi.tiktokmi.LabApiSettings")
 
 
 if __name__ == "__main__":

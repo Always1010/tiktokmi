@@ -27,12 +27,13 @@ final class LabJobs {
     private static final LinkedHashMap<String,Job> JOBS=new LinkedHashMap<>();
     private static final Set<Runnable> LISTENERS=new CopyOnWriteArraySet<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    private static final class Job {final LabRecord snapshot;final String kind;final Control ctl=new Control();volatile String status="等待处理";volatile int progress;volatile boolean busy=true;Job(LabRecord r,String kind){snapshot=r.copy();this.kind=kind;}}
+    private static final class Job {String credential="",credentialFailure="";final String model,transcriber;final LabRecord snapshot;final String kind;final Control ctl=new Control();volatile String status="等待处理";volatile int progress;volatile boolean busy=true;Job(Context c,LabRecord r,String kind){snapshot=r.copy();this.kind=kind;model=LabConfig.model(c);transcriber=LabConfig.transcriber(c);if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}}}
     private interface Action {void run(Context context,Job job)throws Exception;}
     static void addListener(Runnable listener){if(listener!=null)LISTENERS.add(listener);}
     static void removeListener(Runnable listener){LISTENERS.remove(listener);}
     private static void changed(){MAIN.post(()->{for(Runnable listener:LISTENERS)try{listener.run();}catch(Exception ignored){}});}
     static synchronized boolean busy(LabRecord record){Job j=JOBS.get(record.key());return j!=null&&j.busy;}
+    static synchronized boolean anyBusy(String scope){for(Job j:JOBS.values())if(j.busy&&j.snapshot.scope.equals(scope))return true;return false;}
     static synchronized boolean anyBusy(){for(Job j:JOBS.values())if(j.busy)return true;return false;}
     static synchronized String status(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.status;}
     static synchronized int progress(LabRecord record){Job j=JOBS.get(record.key());return j==null?0:j.progress;}
@@ -53,26 +54,26 @@ final class LabJobs {
     private static void start(Context context,LabRecord record,String kind,Action action){
         if(context==null||record==null||record.scope==null||record.scope.isEmpty()||record.id==null||record.id.isEmpty())return;
         final Context app=context.getApplicationContext();final Job job;
-        synchronized(LabJobs.class){Job old=JOBS.get(record.key());if(old!=null&&old.busy)return;job=new Job(record,kind);JOBS.remove(record.key());JOBS.put(record.key(),job);trim();}
+        synchronized(LabJobs.class){Job old=JOBS.get(record.key());if(old!=null&&old.busy)return;job=new Job(app,record,kind);JOBS.remove(record.key());JOBS.put(record.key(),job);trim();}
         try{WORKERS.execute(()->{
             job.ctl.thread=Thread.currentThread();
             try{job.ctl.check();LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
             catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
-            finally{job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
-        });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.busy=false;}
+            finally{job.credential="";job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
+        });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.credential="";job.busy=false;}
         changed();
     }
     private static void trim(){Iterator<Job> iterator=JOBS.values().iterator();while(JOBS.size()>32&&iterator.hasNext()){if(!iterator.next().busy)iterator.remove();}}
     private static void stage(Job job,String status,int progress)throws Failure{job.ctl.check();job.status=status;job.progress=progress;changed();}
     private static LabRecord current(Context c,Job j){return LabStore.get(c,j.snapshot.scope,j.snapshot.id);}
-    private static LabOpenAi client(Context c,Job j)throws Exception{return new LabOpenAi(LabConfig.key(c),LabConfig.model(c),j.ctl);}
+    private static LabOpenAi client(Context c,Job j)throws Exception{if(!j.credentialFailure.isEmpty())throw new Failure(j.credentialFailure);return new LabOpenAi(j.credential,j.model,j.ctl);}
     private static LabRecord ensureSubtitles(Context c,Job job)throws Exception{
         LabRecord record=current(c,job);
         if(record.asrModel.isEmpty()&&!record.cues.isEmpty())record=LabStore.update(c,record.scope,record.id,r->r.asrModel="segments".equals(r.timing)?"whisper-1":"gpt-transcribe");
         if(record.bilingualComplete())return record;
         LabOpenAi ai=client(c,job);
         if(!record.transcriptionComplete){
-            String configured="gpt-transcribe".equals(LabConfig.transcriber(c))?"gpt-transcribe":"whisper-1";
+            String configured="gpt-transcribe".equals(job.transcriber)?"gpt-transcribe":"whisper-1";
             String engine="gpt-transcribe".equals(record.asrModel)||"whisper-1".equals(record.asrModel)?record.asrModel:configured;
             final String initialEngine=engine;
             if(!engine.equals(record.asrModel))record=LabStore.update(c,record.scope,record.id,r->{r.asrModel=initialEngine;r.timing="whisper-1".equals(initialEngine)?"segments":"chunks";});
@@ -118,9 +119,8 @@ final class LabJobs {
         // Every entry point shares the persisted subtitle state and its partial checkpoints.
         LabRecord record=ensureSubtitles(c,job);job.ctl.check();
         if(!record.bilingualComplete())throw new Failure("双语字幕尚未完成，请重试");
-        String model=LabConfig.model(c);
         org.json.JSONArray frames=null;if(visual){stage(job,"正在抽取视频画面",91);frames=LabAudio.frames(media(c,record,job),record.durationMs,job.ctl);}
-        stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=new LabOpenAi(LabConfig.key(c),model,job.ctl).analyze(record,question,frames);job.ctl.check();
+        stage(job,question==null?"正在生成解读":"正在回答追问",95);String answer=client(c,job).analyze(record,question,frames);job.ctl.check();
         if(question!=null){LabStore.update(c,record.scope,record.id,r->{r.messages.add(new LabRecord.Message("user",question));r.messages.add(new LabRecord.Message("assistant",answer));while(r.messages.size()>80)r.messages.remove(0);});}
         else{
             LabStore.update(c,record.scope,record.id,r->{if(visual)r.visualSummary=answer;else r.summary=answer;});

@@ -63,6 +63,8 @@ public class FrameLayout extends android.view.ViewGroup{public FrameLayout(andro
     "android/widget/ImageView.java": """package android.widget;
 public class ImageView extends android.view.View{public ImageView(android.content.Context c){super(c);}public enum ScaleType{FIT_CENTER}public void setScaleType(ScaleType v){}public void setImageDrawable(Object v){}}
 """,
+    "android/content/res/ColorStateList.java": "package android.content.res;public class ColorStateList{public static ColorStateList valueOf(int color){return new ColorStateList();}}",
+    "android/widget/CheckBox.java": "package android.widget;public class CheckBox extends TextView{public CheckBox(android.content.Context c){super(c);}public void setTextColor(int c){}public void setButtonTintList(android.content.res.ColorStateList c){}public void setTextSize(float v){}}",
     "android/widget/ImageButton.java": "package android.widget;public class ImageButton extends ImageView{public ImageButton(android.content.Context c){super(c);setClickable(true);}}",
     "android/widget/TextView.java": "package android.widget;public class TextView extends android.view.View{public TextView(android.content.Context c){super(c);}public void setGravity(int v){}}",
     "mi/tiktokmi/LabMenuAppearance.java": """package mi.tiktokmi;
@@ -96,6 +98,10 @@ public class Test{
    LinearLayout item=LabUi.item(c,"icon","Settings",null,false,()->calls++);
    routes(item,"shared settings row API "+api);
    if(api>=26)check(item.tooltip!=null,"settings row retains its tooltip");
+   CheckBox screenshots=new CheckBox(c);int beforeToggle=calls;screenshots.setOnClickListener(v->calls++);
+   ViewGroup withOption=(ViewGroup)LabMenuView.create(c,new LabMenuAppearance(),icons,labels,actions,screenshots);
+   tap(screenshots);check(calls==beforeToggle+1,"screenshot option handles its own tap");
+   check(screenshots.parent==withOption.getChildAt(0),"screenshot option sits below grid rows");
    ImageButton standalone=LabUi.icon(c,"icon","Standalone",()->calls++);
    int before=calls;tap(standalone);check(calls==before+1,"standalone icon remains clickable");
    if(api>=26)check(standalone.tooltip!=null,"standalone icon retains its tooltip");
@@ -126,7 +132,7 @@ class LabUi{
  static TextView text(Context c,String v,float size,int color){return new TextView(c);}
 """ + icon + item + "}"
         sources["mi/tiktokmi/LabMenuView.java"] = (ROOT / "inject/java/mi/tiktokmi/LabMenuView.java").read_text()
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix="menu-touch-", dir=ROOT / ".local") as directory:
             work = pathlib.Path(directory)
             for name, source in sources.items():
                 path = work / name

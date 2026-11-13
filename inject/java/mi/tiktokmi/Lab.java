@@ -24,6 +24,7 @@ final class Lab {
             enabled = !Version.LITE && LabConfig.enabled(a);
             if (enabled && !(a instanceof LabActivity)) { LabPlayback.seed(a); LabOverlay.attach(a); }
             else LabOverlay.detach(null);
+            if (enabled) LabSummaryWindow.restoreAfterReturn(a);
         } catch (RuntimeException ignored) { }
     }
     static void paused(Activity a) { LabOverlay.detach(a); }
@@ -66,6 +67,7 @@ final class Lab {
     static void open(Activity a, String page, LabRecord record) {
         Intent intent = new Intent(a, LabActivity.class).putExtra("page", page).putExtra("mi_lab_navigation",NAVIGATION_TOKEN);
         if (record != null) intent.putExtra("scope", record.scope).putExtra("video_id", record.id);
+        LabSummaryWindow.rememberForReturn(a);
         a.startActivity(intent);
     }
     static boolean internalNavigation(Intent intent){return intent!=null&&NAVIGATION_TOKEN.equals(intent.getStringExtra("mi_lab_navigation"));}
@@ -75,8 +77,8 @@ final class Lab {
         try { configured=!LabConfig.key(a).isEmpty()&&!LabConfig.model(a).isEmpty(); }
         catch(RuntimeException unavailable){ configured=false; }
         if (!configured) {
-            LabUi.dialog(a,"配置 OpenAI").setMessage("请先保存 OpenAI API Key，解读模型已有默认选项。")
-                    .setPositiveButton("去设置",(d,w)->open(a,"settings",null)).setNegativeButton("取消",null).show(); return;
+            LabUi.dialog(a,"配置 API").setMessage("请先在 API 管理中添加并选用一个配置，字幕和总结可以共用。")
+                    .setPositiveButton("管理 API",(d,w)->open(a,"api",null)).setNegativeButton("取消",null).show(); return;
         }
         if (LabConfig.prefs(a).getBoolean("api_consent",false)) { action.run(); return; }
         LabUi.dialog(a,"使用 OpenAI 处理视频")

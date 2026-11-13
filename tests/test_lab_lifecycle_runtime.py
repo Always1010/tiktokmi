@@ -16,6 +16,7 @@ DOUBLES = {
     "mi/tiktokmi/Version.java": "package mi.tiktokmi;class Version{static boolean LITE;}",
     "mi/tiktokmi/Watch.java": "package mi.tiktokmi;class Watch{static android.app.Activity current;static android.app.Activity here(){return current;}}",
     "mi/tiktokmi/LabActivity.java": "package mi.tiktokmi;class LabActivity extends android.app.Activity{void accountChanged(){}}",
+    "mi/tiktokmi/LabSummaryWindow.java": "package mi.tiktokmi;class LabSummaryWindow{static android.app.Activity remembered,restored;static void rememberForReturn(android.app.Activity a){remembered=a;}static void restoreAfterReturn(android.app.Activity a){restored=a;}}",
     "mi/tiktokmi/LabOverlay.java": "package mi.tiktokmi;class LabOverlay{static void attach(android.app.Activity a){}static void detach(android.app.Activity a){}static void accountChanged(){}}",
     "mi/tiktokmi/LabPlayback.java": "package mi.tiktokmi;class LabPlayback{static String owner=\"one\";static LabRecord next;static String scope(){return owner;}static LabRecord snapshot(){return next;}static void clear(){}static void seed(android.app.Activity a){}}",
     "mi/tiktokmi/LabRecord.java": "package mi.tiktokmi;class LabRecord{String scope,id;LabRecord(String owner){scope=owner;id=\"video\";}}",
@@ -64,6 +65,9 @@ public class Test {
   Lab.openTikTok(activity);check(activity.starts==1&&!activity.finishing,"host activity is retained");
   Lab.open(activity,"appearance",null);check(Lab.internalNavigation(activity.lastIntent),"appearance settings use authenticated internal navigation");
   check(!Lab.internalNavigation(new android.content.Intent()),"external intents cannot impersonate laboratory navigation");
+  check(LabSummaryWindow.remembered==activity,"opening settings remembers originating summary owner");
+  LabConfig.configured=false;LabPlayback.owner="one";Lab.confirmAi(activity,selected,()->actions++);LabUi.positive.run(null,0);
+  check("api".equals(activity.lastIntent.getStringExtra("page")),"missing key routes directly to API management");LabConfig.configured=true;
   LabPlayback.owner="one";CountDownLatch busy=new CountDownLatch(1),unblock=new CountDownLatch(1),drained=new CountDownLatch(64);
   Lab.io(()->{busy.countDown();try{unblock.await(3,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
   check(busy.await(3,TimeUnit.SECONDS),"worker blocked for queue capacity check");for(int i=0;i<64;i++)check(Lab.enqueue(drained::countDown),"bounded queue has room");

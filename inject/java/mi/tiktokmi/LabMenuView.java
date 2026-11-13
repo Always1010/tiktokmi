@@ -5,6 +5,7 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.CheckBox;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -18,6 +19,10 @@ final class LabMenuView {
     }
 
     static View create(Context c, LabMenuAppearance appearance, String[] icons, String[] labels, Runnable[] actions) {
+        return create(c,appearance,icons,labels,actions,null);
+    }
+
+    static View create(Context c, LabMenuAppearance appearance, String[] icons, String[] labels, Runnable[] actions, CheckBox footer) {
         LinearLayout grid = LabUi.column(c);
         grid.setPadding(LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10));
         grid.setBackground(LabUi.background(c,appearance.panelColor(),appearance.cornerRadiusDp));
@@ -49,6 +54,12 @@ final class LabMenuView {
                 row.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
             }
             grid.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        }
+        if(footer!=null){
+            footer.setTextColor(appearance.inkColor());
+            footer.setButtonTintList(android.content.res.ColorStateList.valueOf(appearance.inkColor()));
+            footer.setTextSize(12);footer.setMinimumHeight(LabUi.dp(c,44));
+            grid.addView(footer,new LinearLayout.LayoutParams(-1,-2));
         }
         ScaleLayout scaled=new ScaleLayout(c,appearance.scale());
         scaled.addView(grid,new FrameLayout.LayoutParams(-1,-2));return scaled;
