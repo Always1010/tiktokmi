@@ -29,7 +29,7 @@ final class LabLibraryView extends GridView {
     private Set<String> offline = java.util.Collections.emptySet();
     private boolean grid;
     private String anchor = "";
-    private int anchorTop;
+    private int anchorTop, restorePosition = -1;
 
     LabLibraryView(Context context, boolean grid, Actions actions) {
         super(context); this.actions = actions; this.grid = grid;
@@ -46,7 +46,17 @@ final class LabLibraryView extends GridView {
     void restore(String id, int top) {
         anchor = id; anchorTop = top;
         int index = 0; for (int i = 0; i < items.size(); i++) if (items.get(i).id.equals(id)) { index = i; break; }
-        if (!items.isEmpty()) setSelectionFromTop(grid ? index - index % 3 : index, top);
+        restorePosition = items.isEmpty() ? -1 : grid ? index - index % 3 : index;
+        // GridView's inherited setSelectionFromTop can lay out INVALID_POSITION in touch mode.
+        // Its own selection path reconciles the touch-mode position before obtaining rows.
+        if (restorePosition >= 0) setSelection(restorePosition);
+    }
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        int position = restorePosition; restorePosition = -1;
+        if (position < 0 || position >= items.size()) return;
+        View child = getChildAt(position - getFirstVisiblePosition());
+        if (child != null) scrollListBy(child.getTop() - anchorTop);
     }
     void submit(List<LabRecord> values, Set<String> saved) {
         String id = items.isEmpty() ? anchor : anchorId(); int top = items.isEmpty() ? anchorTop : anchorTop();

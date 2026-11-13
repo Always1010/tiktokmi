@@ -60,6 +60,7 @@ public final class LabActivity extends Activity {
     private LabLibraryView libraryView;
     private LabLibraryPlayer libraryPlayer;
     private List<LabRecord> visibleRecords = new ArrayList<>();
+    private List<LabRecord> warmedRecords;
     private ArrayList<String> watchIds = new ArrayList<>();
     private String libraryAnchor = "";
     private int libraryTop, watchPosition;
@@ -201,7 +202,7 @@ public final class LabActivity extends Activity {
     private void resetAccount() {
         scope = LabPlayback.scope(); query = ""; tag = ""; filter = "all"; records.clear(); offline.clear(); pendingExportScope = ""; pendingExportId = "";
         libraryView = null; if (libraryPlayer != null) { libraryPlayer.close(); libraryPlayer = null; }
-        visibleRecords.clear(); watchIds.clear(); libraryAnchor=""; libraryTop=0; watchPosition=0;
+        warmedRecords = null; visibleRecords.clear(); watchIds.clear(); libraryAnchor=""; libraryTop=0; watchPosition=0;
         visual=false; detailTab="subtitles"; descriptionExpanded=false;
         backPages.clear();backIds.clear();page="library";recordId="";autoSummary=false;waitingForSubtitles=false;savedPosition=0;startAfterSeek=false;build();
     }
@@ -358,6 +359,7 @@ public final class LabActivity extends Activity {
                 Lab.MAIN.post(() -> {
                     if (!active(ticket, owner) || !"library".equals(page)) return;
                     try { records = loaded; offline = videos; paintTags(); paintCards(); }
+                    catch (RuntimeException invalidView) { libraryLoadError(); }
                     finally { finishLoad(ticket, owner); }
                 });
             } catch (Exception e) { Lab.MAIN.post(() -> {
@@ -386,7 +388,7 @@ public final class LabActivity extends Activity {
         int shown = visibleRecords.size();
         if (libraryView != null) { libraryView.submit(visibleRecords, offline); libraryView.setVisibility(shown == 0 ? View.GONE : View.VISIBLE); }
         cards.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
-        LabCovers.warm(this, records, scope);
+        if (warmedRecords != records) { warmedRecords = records; LabCovers.warm(this, records, scope); }
         if (shown == 0) {
             LinearLayout empty = LabUi.column(this); empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(20), dp(44), dp(20), dp(36));

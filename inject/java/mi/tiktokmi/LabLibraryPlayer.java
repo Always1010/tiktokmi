@@ -81,6 +81,7 @@ final class LabLibraryPlayer extends FrameLayout {
     private int dp(float value) { return LabUi.dp(host, value); }
     private boolean valid() { return !closed && queue.scope.equals(LabPlayback.scope()) && !host.isFinishing() && !host.isDestroyed(); }
     private void load() {
+        cover.setTag(null); cover.setImageDrawable(null); cover.setVisibility(VISIBLE);
         cues = Collections.emptyList(); caption.setText(""); captionKey = "";
         refreshGeneration++; refreshing = false; refreshPending = false;
         int ticket = ++loadTicket; final String id = queue.id();
@@ -249,7 +250,7 @@ final class LabLibraryPlayer extends FrameLayout {
 
     int position() { if (video != null && prepared) try { return Math.max(0, video.getCurrentPosition()); } catch (RuntimeException ignored) { } return position; }
     void resume() { if (!valid() || active) return; active = true; if (record != null) playSource(); }
-    void pause() { position = position(); active = false; dismissFullCaption(); releaseVideo(); }
+    void pause() { position = position(); active = false; stage.animate().cancel(); stage.setTranslationY(0); animating = false; dragging = false; dismissFullCaption(); releaseVideo(); }
     void close() { closed = true; active = false; dismissFullCaption(); loadTicket++; refreshGeneration++; stage.animate().cancel(); releaseVideo(); }
     private void releaseVideo() {
         mediaTicket++; prepared = false; dismissFullCaption(); Lab.MAIN.removeCallbacks(ticker);
@@ -260,7 +261,7 @@ final class LabLibraryPlayer extends FrameLayout {
         }
     }
     void move(int delta) {
-        if (!valid() || animating) return;
+        if (!valid() || !active || animating) return;
         if (!queue.canMove(delta)) { LabUi.notice(host, delta > 0 ? "已经是最后一条" : "已经是第一条"); return; }
         pause(); loadTicket++; record = null; cues = Collections.emptyList(); sources = Collections.emptyList();
         queue.move(delta); position = 0; wantPlay = true; caption.setText(""); title.setText(""); seek.setProgress(0); cover.setImageDrawable(null); cover.setVisibility(VISIBLE);

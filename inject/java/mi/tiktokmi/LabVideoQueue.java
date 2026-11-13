@@ -29,9 +29,17 @@ final class LabVideoQueue {
         for (LabRecord item : records) {
             if (filter.equals("favorites") && !item.favorite || filter.equals("offline") && !offline.contains(item.id)
                     || !tag.isEmpty() && !item.tags.contains(tag)) continue;
-            String text = item.title + "\n" + item.author + "\n" + item.tags + "\n" + item.transcript + "\n" + item.summary + "\n" + item.visualSummary;
-            if (needle.isEmpty() || text.toLowerCase(Locale.ROOT).contains(needle)) result.add(item);
+            if (needle.isEmpty() || matches(item, needle)) result.add(item);
         }
         return result;
+    }
+    private static boolean matches(LabRecord item, String needle) {
+        if (contains(item.title, needle) || contains(item.author, needle) || contains(item.transcript, needle)
+                || contains(item.summary, needle) || contains(item.visualSummary, needle)) return true;
+        for (String tag : item.tags) if (contains(tag, needle)) return true;
+        return false;
+    }
+    private static boolean contains(String value, String needle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
+import android.os.Build;
 import android.util.LruCache;
 import android.widget.ImageView;
 import java.io.ByteArrayOutputStream;
@@ -158,7 +159,13 @@ final class LabCovers {
     }
     private static Bitmap frame(File video) {
         MediaMetadataRetriever reader = new MediaMetadataRetriever();
-        try { reader.setDataSource(video.getPath()); return shrink(reader.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)); }
+        try {
+            reader.setDataSource(video.getPath());
+            Bitmap bitmap = Build.VERSION.SDK_INT >= 27
+                    ? reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
+                    : reader.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            return shrink(bitmap);
+        }
         catch (Exception | OutOfMemoryError ignored) { return null; }
         finally { try { reader.release(); } catch (Exception ignored) { } }
     }

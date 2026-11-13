@@ -20,7 +20,8 @@ class LabLibraryRuntimeTest(unittest.TestCase):
             "android/content/Context.java": '''package android.content;import java.io.File;public class Context{final File root;public Context(File root){this.root=root;}public File getFilesDir(){return new File(root,"files");}public File getCacheDir(){File cache=new File(root,"cache");cache.mkdirs();return cache;}public Context getApplicationContext(){return this;}}''',
             "android/graphics/Bitmap.java": '''package android.graphics;public class Bitmap{public static class CompressFormat{public static final CompressFormat JPEG=new CompressFormat();}public int getByteCount(){return 100;}public int getWidth(){return 320;}public int getHeight(){return 480;}public void recycle(){}public static Bitmap createScaledBitmap(Bitmap b,int w,int h,boolean f){return b;}public boolean compress(CompressFormat f,int q,java.io.OutputStream out){try{out.write("jpeg-valid".getBytes());return true;}catch(Exception e){return false;}}}''',
             "android/graphics/BitmapFactory.java": '''package android.graphics;public class BitmapFactory{public static class Options{public boolean inJustDecodeBounds;public int inSampleSize,outWidth,outHeight;}public static Bitmap decodeFile(String path,Options p){java.io.File f=new java.io.File(path);try(java.io.FileInputStream in=new java.io.FileInputStream(f)){byte[] header=new byte[10];if(in.read(header)!=10||!new String(header).equals("jpeg-valid"))return null;}catch(Exception e){return null;}int w=f.length()>8*1024*1024?12000:320,h=f.length()>8*1024*1024?8000:480;if(p.inJustDecodeBounds){p.outWidth=w;p.outHeight=h;return null;}if(Math.max(w,h)/p.inSampleSize>720)throw new AssertionError("full image decoded without sampling");if(mi.tiktokmi.Test.blockDecode){mi.tiktokmi.Test.decodeEntered.countDown();try{mi.tiktokmi.Test.decodeRelease.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(Exception e){throw new RuntimeException(e);}}return new Bitmap();}}''',
-            "android/media/MediaMetadataRetriever.java": '''package android.media;public class MediaMetadataRetriever{public static final int OPTION_CLOSEST_SYNC=2;public void setDataSource(String p){}public android.graphics.Bitmap getFrameAtTime(long p,int m){return null;}public void release(){}}''',
+            "android/media/MediaMetadataRetriever.java": '''package android.media;public class MediaMetadataRetriever{public static final int OPTION_CLOSEST_SYNC=2;public void setDataSource(String p){}public static int scaled,full;public static boolean available;public android.graphics.Bitmap getFrameAtTime(long p,int m){full++;return available?new android.graphics.Bitmap():null;}public android.graphics.Bitmap getScaledFrameAtTime(long p,int m,int w,int h){scaled++;if(w>480||h>480)throw new AssertionError("unbounded thumbnail");return available?new android.graphics.Bitmap():null;}public void release(){}}''',
+            "android/os/Build.java": "package android.os;public class Build{public static class VERSION{public static int SDK_INT=34;}}",
             "android/os/SystemClock.java": 'package android.os;public class SystemClock{public static long elapsedRealtime(){return System.nanoTime()/1000000;}}',
             "android/util/LruCache.java": '''package android.util;public class LruCache<K,V>{final java.util.Map<K,V> map=new java.util.concurrent.ConcurrentHashMap<>();public LruCache(int n){}protected int sizeOf(K k,V v){return 1;}public V get(K k){return map.get(k);}public V put(K k,V v){return map.put(k,v);}public void evictAll(){map.clear();}}''',
             "android/widget/ImageView.java": '''package android.widget;public class ImageView{public volatile android.graphics.Bitmap image;Object tag;android.content.Context c;public ImageView(android.content.Context c){this.c=c;}public android.content.Context getContext(){return c;}public void setTag(Object t){tag=t;}public Object getTag(){return tag;}public void setImageDrawable(Object d){image=null;}public void setImageBitmap(android.graphics.Bitmap b){image=b;}}''',
@@ -59,6 +60,9 @@ public class Test{
   LabRecord disk=record("one","deleted-during-decode");LabStore.remember(c,disk);check(LabStore.saveCover(c,disk,"jpeg-valid".getBytes()),"disk fixture");forget();decodeEntered=new CountDownLatch(1);decodeRelease=new CountDownLatch(1);blockDecode=true;ImageView late=new ImageView(c);LabCovers.bind(late,disk);check(decodeEntered.await(3,TimeUnit.SECONDS),"disk decode paused");LabStore.delete(c,disk.scope,disk.id);decodeRelease.countDown();drain();blockDecode=false;check(LabStore.get(c,disk.scope,disk.id)==null&&late.image==null,"deleted cached cover cannot publish after decode");
   LabStore.remember(c,disk);large=false;before=requests.get();LabCovers.bind(late,disk);drain();check(late.image!=null&&requests.get()==before+1,"recreated record does not reuse deleted memory cover or failure cooldown");
   LabStore.delete(c,disk.scope,disk.id);LabStore.remember(c,disk);before=requests.get();LabCovers.bind(late,disk);drain();check(late.image!=null&&requests.get()==before+1,"completed memory cover invalidates when its record is deleted");
+  entered=null;release=null;android.media.MediaMetadataRetriever.available=true;
+  for(int api:new int[]{23,26,27,34}){android.os.Build.VERSION.SDK_INT=api;LabRecord local=record("one","local-"+api);LabStore.remember(c,local);java.nio.file.Files.write(LabStore.video(c,local).toPath(),new byte[]{1});int oldScaled=android.media.MediaMetadataRetriever.scaled,oldFull=android.media.MediaMetadataRetriever.full,oldRequests=requests.get();ImageView frame=new ImageView(c);LabCovers.bind(frame,local);drain();check(frame.image!=null&&LabStore.hasCover(c,local)&&requests.get()==oldRequests,"offline cover is persisted without network on API "+api);check(api>=27?android.media.MediaMetadataRetriever.scaled==oldScaled+1&&android.media.MediaMetadataRetriever.full==oldFull:android.media.MediaMetadataRetriever.full==oldFull+1,"scaled extraction on newer systems with legacy compatibility");}
+
  }
 }''',
         }
@@ -117,6 +121,69 @@ public class Player{
             built = subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stderr)
             run = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.Player"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+
+    def test_nonempty_library_touch_layout_and_scroll_restore(self):
+        source = (ROOT / "inject/java/mi/tiktokmi/LabLibraryView.java").read_text()
+        methods = [method(source, signature) for signature in (
+            "String anchorId(", "int anchorTop(", "void restore(", "void submit(",
+        )]
+        if "@Override protected void onLayout(" in source:
+            methods.append(method(source, "protected void onLayout("))
+        harness = r'''package mi.tiktokmi;import java.util.*;
+class LabRecord { final String id; LabRecord(String value){id=value;} }
+class View {int top;View(int y){top=y;}int getTop(){return top;}}
+// Model the AOSP GridView selection paths: LAYOUT_SPECIFIC passes mSelectedPosition
+// to fillSpecific, while LAYOUT_SET_SELECTION reconciles the touch resurrection position.
+abstract class GridView {
+ boolean touch=true;int selected=-1,resurrect=-1,mode,first,columns=1;List<View> children=new ArrayList<>();
+ abstract List<LabRecord> data();
+ void setSelectionFromTop(int position,int y){if(touch)resurrect=position;else selected=position;mode=1;}
+ void setSelection(int position){if(touch)resurrect=position;else selected=position;mode=2;}
+ int getFirstVisiblePosition(){return first;}int getChildCount(){return children.size();}
+ View getChildAt(int index){return index<0||index>=children.size()?null:children.get(index);}
+ void scrollListBy(int delta){for(View child:children)child.top-=delta;}
+ protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+  children.clear();if(data().isEmpty()){first=0;return;}
+  int position=mode==1?selected:Math.min(data().size()-1,Math.max(0,selected<0?resurrect:selected));
+  first=position-position%columns;
+  data().get(first); // The actual adapter access which fails for position -1 in a one-column grid.
+  for(int i=first;i<Math.min(data().size(),first+columns*3);i++)children.add(new View(8+((i-first)/columns)*100));
+ }
+}
+public class Library extends GridView {
+ List<LabRecord> items=new ArrayList<>();Set<String> offline=Collections.emptySet();boolean grid;
+ String anchor="";int anchorTop,restorePosition=-1;Adapter adapter=new Adapter();
+ class Adapter{void notifyDataSetChanged(){}}
+ List<LabRecord> data(){return items;}
+ Library(boolean grid,boolean touch){this.grid=grid;this.touch=touch;columns=grid?3:1;}
+ void layout(){onLayout(true,0,0,360,600);}
+''' + "\n".join(methods) + r'''
+ static void check(boolean v,String why){if(!v)throw new AssertionError(why);}
+ static List<LabRecord> records(){List<LabRecord> rows=new ArrayList<>();for(int i=0;i<18;i++)rows.add(new LabRecord("video-"+i));return rows;}
+ public static void main(String[] args){
+  for(boolean touch:new boolean[]{true,false})for(boolean grid:new boolean[]{false,true}){
+   Library library=new Library(grid,touch);library.restore("",0);library.layout();
+   library.submit(records(),Collections.emptySet());library.layout();
+   check(library.first==0,"first nonempty load is safe in both layouts and input modes");
+   library.restore("video-6",-23);library.layout();check(library.anchorId().equals("video-6")&&library.anchorTop()==-23,"return restores video and row offset");
+   List<LabRecord> changed=records();changed.remove(0);library.submit(changed,Collections.emptySet());library.layout();
+   check(library.getFirstVisiblePosition()>=0&&library.getChildCount()>0,"refresh after deletion never requests a negative index");
+   library.submit(Collections.emptyList(),Collections.emptySet());library.layout();check(library.getChildCount()==0,"empty filtered results are safe");
+   library.submit(records(),Collections.emptySet());library.layout();check(library.getChildCount()>0,"clearing an empty filter restores rows");
+   library.restore("missing-video",0);library.layout();check(library.first==0,"missing saved anchor falls back to first row");
+   Library returned=new Library(grid,touch);returned.restore("video-12",-17);returned.submit(records(),Collections.emptySet());returned.layout();
+   check(returned.anchorId().equals("video-12")&&returned.anchorTop()==-17,"saved anchor survives asynchronous data load after recreation");
+  }
+ }
+}'''
+        with tempfile.TemporaryDirectory() as directory:
+            file = pathlib.Path(directory) / "Library.java"
+            file.write_text(harness)
+            compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory, str(file)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            run = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.Library"], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
