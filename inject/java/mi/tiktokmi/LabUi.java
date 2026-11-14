@@ -32,7 +32,7 @@ import android.widget.Toast;
 
 /** The laboratory owns its palette independently of the host's theme. */
 final class LabUi {
-    static final int PINK = 0xFFFE2C55, INK = 0xFF111111, MUTED = 0xFF777777;
+    static final int INK = 0xFF111111, MUTED = 0xFF777777;
     static final int PAPER = 0xFFFAFAFA, LINE = 0xFFE6E6E6, DARK = 0xFF171717;
     private LabUi() {}
 
@@ -72,7 +72,7 @@ final class LabUi {
     }
     static ImageButton icon(Context c, String name, String label, Runnable action) {
         ImageButton b = new ImageButton(c);
-        b.setImageDrawable(new Glyph(name)); b.setContentDescription(label);
+        b.setImageDrawable(new Glyph(name)); b.setImageTintList(ColorStateList.valueOf(ink(c))); b.setContentDescription(label);
         b.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (Build.VERSION.SDK_INT >= 26) b.setTooltipText(label);
         b.setBackground(touch(c, 0, 12)); b.setPadding(dp(c, 11), dp(c, 11), dp(c, 11), dp(c, 11));
@@ -95,7 +95,7 @@ final class LabUi {
         LinearLayout row = row(c);
         row.setPadding(dp(c, 3), dp(c, 5), dp(c, 7), dp(c, 5));
         row.setMinimumHeight(dp(c, 54)); row.setBackground(touch(c, 0, 9));
-        ImageButton image = icon(c, name, label, action); image.setClickable(false); image.setFocusable(false);
+        ImageButton image = icon(c, name, label, action); if (dark) image.setImageTintList(ColorStateList.valueOf(-1)); image.setClickable(false); image.setFocusable(false);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if (Build.VERSION.SDK_INT >= 26) { image.setTooltipText(null); row.setTooltipText(label); }
         row.addView(image);
@@ -111,9 +111,9 @@ final class LabUi {
         e.setHint(hint); e.setSingleLine(!multiline); e.setPadding(dp(c, 13), dp(c, 13), dp(c, 13), dp(c, 13));
         e.setBackground(background(c, surface(c), 10)); e.setSelectAllOnFocus(false);
         if (Build.VERSION.SDK_INT >= 29) e.setForceDarkAllowed(false);
-        e.setHighlightColor(0x33FE2C55);
+        e.setHighlightColor((ink(c) & 0x00FFFFFF) | 0x33000000);
         if(Build.VERSION.SDK_INT>=29){
-            GradientDrawable cursor=background(c,PINK,0);cursor.setSize(dp(c,2),dp(c,24));e.setTextCursorDrawable(cursor);
+            GradientDrawable cursor=background(c,ink(c),0);cursor.setSize(dp(c,2),dp(c,24));e.setTextCursorDrawable(cursor);
         }
         e.setLayoutParams(new LinearLayout.LayoutParams(-1, -2)); return e;
     }
@@ -149,7 +149,7 @@ final class LabUi {
         }
         @Override public AlertDialog show(){AlertDialog dialog=create();dialog.show();return dialog;}
         private static void tintChoice(View view){
-            ColorStateList colors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{PINK,muted(view.getContext())});
+            ColorStateList colors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{ink(view.getContext()),muted(view.getContext())});
             if(view instanceof android.widget.CheckedTextView)((android.widget.CheckedTextView)view).setCheckMarkTintList(colors);
             if(view instanceof android.widget.CompoundButton)((android.widget.CompoundButton)view).setButtonTintList(colors);
             if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)tintChoice(group.getChildAt(i));}
@@ -168,13 +168,13 @@ final class LabUi {
                 loaded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             } catch (RuntimeException ignored) { }
             bitmap = loaded;
-            p.setColor(PINK); p.setStrokeWidth(1.7f); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(INK); p.setStrokeWidth(1.7f); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         }
         @Override public void draw(Canvas c) {
             int count = c.save(); c.translate(getBounds().left, getBounds().top);
             c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
             if (bitmap != null) {
-                p.setColorFilter(colorFilter != null ? colorFilter : new android.graphics.PorterDuffColorFilter(PINK, android.graphics.PorterDuff.Mode.SRC_IN));
+                p.setColorFilter(colorFilter != null ? colorFilter : new android.graphics.PorterDuffColorFilter(INK, android.graphics.PorterDuff.Mode.SRC_IN));
                 c.drawBitmap(bitmap, null, new RectF(0, 0, 24, 24), p); p.setColorFilter(colorFilter);
             } else {
                 p.setStyle(Paint.Style.STROKE);

@@ -135,8 +135,8 @@ final class LabMenuSettings {
             number.setOnClickListener(v -> editNumber(title, property, min, max, unit));
             heading.addView(number); block.addView(heading);
             SeekBar bar = new SeekBar(activity); bar.setMax(max - min); bar.setProgress(value(property) - min);
-            bar.setContentDescription(title); bar.setProgressTintList(ColorStateList.valueOf(LabUi.PINK));
-            bar.setThumbTintList(ColorStateList.valueOf(LabUi.PINK));
+            bar.setContentDescription(title); bar.setProgressTintList(ColorStateList.valueOf(LabUi.ink(activity)));
+            bar.setThumbTintList(ColorStateList.valueOf(LabUi.ink(activity)));
             bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 boolean dragging;
                 @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {

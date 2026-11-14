@@ -61,7 +61,7 @@ public class LinearLayout extends android.view.ViewGroup{
 public class FrameLayout extends android.view.ViewGroup{public FrameLayout(android.content.Context c){super(c);}}
 """,
     "android/widget/ImageView.java": """package android.widget;
-public class ImageView extends android.view.View{public ImageView(android.content.Context c){super(c);}public int tint;public void setColorFilter(int color){tint=color;}public enum ScaleType{FIT_CENTER}public void setScaleType(ScaleType v){}public void setImageDrawable(Object v){}}
+public class ImageView extends android.view.View{public ImageView(android.content.Context c){super(c);}public int tint;public void setColorFilter(int color){tint=color;}public enum ScaleType{FIT_CENTER}public void setScaleType(ScaleType v){}public void setImageDrawable(Object v){}public void setImageTintList(android.content.res.ColorStateList colors){}}
 """,
     "android/content/res/ColorStateList.java": "package android.content.res;public class ColorStateList{public static ColorStateList valueOf(int color){return new ColorStateList();}}",
     "android/widget/CheckBox.java": "package android.widget;public class CheckBox extends TextView{public CheckBox(android.content.Context c){super(c);}public void setTextColor(int c){}public void setButtonTintList(android.content.res.ColorStateList c){}public void setTextSize(float v){}}",
@@ -122,10 +122,10 @@ class LabMenuTouchRuntimeTest(unittest.TestCase):
         icon = ui[ui.index("    static ImageButton icon("):ui.index("    static View line(")]
         item = ui[ui.index("    static LinearLayout item("):ui.index("    static EditText field(")]
         sources["mi/tiktokmi/LabUi.java"] = """package mi.tiktokmi;
-import android.content.Context;import android.os.Build;import android.view.*;import android.widget.*;
+import android.content.Context;import android.content.res.ColorStateList;import android.os.Build;import android.view.*;import android.widget.*;
 class LabUi{
  static final int INK=0xFF111111,MUTED=0xFF777777;
- static int dp(Context c,float v){return Math.round(v);} static Object background(Context c,int color,float radius){return null;}
+ static int ink(Context c){return INK;}static int dp(Context c,float v){return Math.round(v);} static Object background(Context c,int color,float radius){return null;}
  static Object touch(Context c,int color,float radius){return null;}static class Glyph{Glyph(String name){}}
  static LinearLayout column(Context c){return new LinearLayout(c);}static LinearLayout row(Context c){return new LinearLayout(c);}
  static TextView textExact(Context c,String v,float size,int color){return new TextView(c);}

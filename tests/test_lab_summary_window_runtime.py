@@ -32,7 +32,7 @@ SUMMARY_DOUBLES["android/view/ViewGroup.java"] = SUMMARY_DOUBLES["android/view/V
 SUMMARY_DOUBLES["android/widget/FrameLayout.java"] = SUMMARY_DOUBLES["android/widget/FrameLayout.java"].replace(
     'public int gravity=-1;', 'public int gravity=-1,leftMargin,topMargin;')
 SUMMARY_DOUBLES["android/widget/TextView.java"] = '''package android.widget;
-public class TextView extends android.view.View{public CharSequence text="";public boolean selectable;public int paddingL,paddingR,paddingT,paddingB,scrollX,scrollY;public android.text.method.ArrowKeyMovementMethod movement;final android.content.Context context;
+public class TextView extends android.view.View{public CharSequence text="";public boolean selectable;public int textColor=0xff111111;public int getCurrentTextColor(){return textColor;}public int paddingL,paddingR,paddingT,paddingB,scrollX,scrollY;public android.text.method.ArrowKeyMovementMethod movement;final android.content.Context context;
  public TextView(android.content.Context c){super(c);context=c;}public android.content.Context getContext(){return context;}
  public void setText(CharSequence s){text=s;}public CharSequence getText(){return text;}public void setTextSize(float v){}public void setTextIsSelectable(boolean b){selectable=b;}
  public void setMovementMethod(android.text.method.ArrowKeyMovementMethod m){movement=m;}public android.text.Layout getLayout(){return new android.text.Layout(text.toString());}
@@ -160,7 +160,7 @@ public class SummaryTest{
   TextView v=new TextView(a);java.util.List<Long> jumped=new java.util.ArrayList<>();LabSummaryText.bind(v,r,value,jumped::add);
   check(v.getText().toString().equals(value)&&v.selectable,"binding retains every character and native selection");
   android.text.style.ClickableSpan[] spans=links(v);check(spans.length==4,"only valid, evidenced, in-range timestamps link: "+spans.length);
-  android.text.TextPaint paint=new android.text.TextPaint();spans[0].updateDrawState(paint);check(paint.color==LabUi.PINK&&!paint.underline,"time links use the detail page's pink text without underlines");
+  android.text.TextPaint paint=new android.text.TextPaint();for(int color:new int[]{0xff111111,0xfff5f6f7}){v.textColor=color;spans[0].updateDrawState(paint);check(paint.color==color&&paint.underline,"time links inherit readable text and remain recognizable by underlines");}
   for(android.text.style.ClickableSpan span:spans)span.onClick(v);
   check(jumped.equals(java.util.Arrays.asList(1100L,5700L,3665500L,3665500L)),"timestamps calibrate to subtitle starts rather than rounded seconds");
   r=new LabRecord();r.cues.add(new LabCue(1,100,10100,"One. Two.","一。二。"));LabCue estimated=LabSubtitleReading.display(r,true).get(1);

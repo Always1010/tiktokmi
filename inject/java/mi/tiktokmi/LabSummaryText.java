@@ -38,7 +38,7 @@ final class LabSummaryText {
                 result.setSpan(new ClickableSpan() {
                     @Override public void onClick(View widget) { seek.seek(position); }
                     @Override public void updateDrawState(TextPaint paint) {
-                        paint.setColor(LabUi.PINK); paint.setUnderlineText(false);
+                        paint.setColor(view.getCurrentTextColor()); paint.setUnderlineText(true);
                     }
                 }, match.start(), match.end(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }

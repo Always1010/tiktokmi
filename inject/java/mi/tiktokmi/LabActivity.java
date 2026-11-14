@@ -399,7 +399,7 @@ public final class LabActivity extends Activity {
         recordMeta = label("正在读取资料…"); content.addView(recordMeta);
         recordTitle = LabUi.text(this, "", 15, LabUi.INK); recordTitle.setMaxLines(descriptionExpanded ? Integer.MAX_VALUE : 2);
         content.addView(recordTitle);
-        TextView expand = LabUi.text(this, descriptionExpanded ? "收起发布描述" : "展开发布描述", 12, LabUi.PINK);
+        TextView expand = LabUi.text(this, descriptionExpanded ? "收起发布描述" : "展开发布描述", 12, LabUi.ink(this));
         expand.setPadding(0, dp(6), 0, dp(10)); expand.setContentDescription("展开或收起发布描述");
         expand.setOnClickListener(v -> { descriptionExpanded = !descriptionExpanded; recordTitle.setMaxLines(descriptionExpanded ? Integer.MAX_VALUE : 2); expand.setText(descriptionExpanded ? "收起发布描述" : "展开发布描述"); }); content.addView(expand);
         videoBody = LabUi.column(this); content.addView(videoBody);
@@ -471,7 +471,7 @@ public final class LabActivity extends Activity {
         LinearLayout row = LabUi.row(this); statusText = LabUi.text(this, "", 12, LabUi.MUTED); row.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1));
         retryButton = LabUi.icon(this, "play", "继续或重试", this::retryCurrent); row.addView(retryButton);
         cancelButton = LabUi.icon(this, "close", "取消当前任务", () -> { if (record != null) LabJobs.cancel(record); paintStatus(); }); row.addView(cancelButton); parent.addView(row);
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); progress.setMax(100); progress.setProgressTintList(ColorStateList.valueOf(LabUi.PINK)); progress.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.lineColor(this))); parent.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); progress.setMax(100); progress.setProgressTintList(ColorStateList.valueOf(LabUi.ink(this))); progress.setProgressBackgroundTintList(ColorStateList.valueOf(LabUi.lineColor(this))); parent.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
     }
     private void retryCurrent() {
         if (record == null) return;
@@ -538,7 +538,7 @@ public final class LabActivity extends Activity {
             recordMeta.setText((record.author.isEmpty() ? "" : "@" + record.author + " · ") + "已保存资料" + (record.favorite ? " · 已收藏" : ""));
             recordTitle.setText(title(record));
             boolean subtitles = "subtitles".equals(detailTab), summary = "summary".equals(detailTab), ask = "ask".equals(detailTab);
-            for (int i = 0; i < detailTabs.size(); i++) { TextView tabView = detailTabs.get(i); boolean selected = i == (subtitles ? 0 : summary ? 1 : 2); tabView.setTextColor(selected ? LabUi.PINK : LabUi.ink(this)); tabView.setSelected(selected); }
+            for (int i = 0; i < detailTabs.size(); i++) { TextView tabView = detailTabs.get(i); boolean selected = i == (subtitles ? 0 : summary ? 1 : 2); tabView.setTextColor(selected ? LabUi.ink(this) : LabUi.muted(this)); tabView.setBackground(LabUi.touch(this, selected ? LabUi.surface(this) : 0, 6)); tabView.setSelected(selected); }
             subtitleHint.setVisibility(subtitles ? View.VISIBLE : View.GONE); subtitlesBody.setVisibility(subtitles ? View.VISIBLE : View.GONE);
             summaryControls.setVisibility(summary ? View.VISIBLE : View.GONE); answerBody.setVisibility(summary ? View.VISIBLE : View.GONE); messagesBody.setVisibility(ask ? View.VISIBLE : View.GONE); detailComposer.setVisibility(ask ? View.VISIBLE : View.GONE);
             if (summaryControls.getChildAt(0) != null) summaryControls.getChildAt(0).setEnabled(!LabJobs.busy(record));
@@ -886,12 +886,12 @@ public final class LabActivity extends Activity {
     }
     private CheckBox toggle(String label, boolean checked, Checked changed) {
         CheckBox box = new CheckBox(this); box.setText(label); box.setTextColor(LabUi.ink(this)); box.setTextSize(14); box.setPadding(0, dp(8), 0, dp(8));
-        box.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{LabUi.PINK,LabUi.muted(this)})); box.setChecked(checked); box.setOnCheckedChangeListener((button, value) -> changed.accept(value)); return box;
+        box.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{LabUi.ink(this),LabUi.muted(this)})); box.setChecked(checked); box.setOnCheckedChangeListener((button, value) -> changed.accept(value)); return box;
     }
     private void slider(String title, String key, int min, int max, int fallback, String unit) {
         LinearLayout content = LabUi.column(this); content.setPadding(dp(24), dp(12), dp(24), dp(8)); TextView value = label(""); content.addView(value);
         SeekBar slider = new SeekBar(this); slider.setMax(max - min); slider.setProgress(Math.max(0, Math.min(max - min, LabConfig.prefs(this).getInt(key, fallback) - min))); value.setText((slider.getProgress() + min) + unit);
-        slider.setProgressTintList(ColorStateList.valueOf(LabUi.ink(this))); slider.setThumbTintList(ColorStateList.valueOf(LabUi.PINK)); slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() { public void onProgressChanged(SeekBar bar,int progress,boolean user){value.setText((progress+min)+unit);}public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){} }); content.addView(slider);
+        slider.setProgressTintList(ColorStateList.valueOf(LabUi.ink(this))); slider.setThumbTintList(ColorStateList.valueOf(LabUi.ink(this))); slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() { public void onProgressChanged(SeekBar bar,int progress,boolean user){value.setText((progress+min)+unit);}public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){} }); content.addView(slider);
         LabUi.dialog(this, title).setView(content).setPositiveButton("保存", (d,w) -> { LabConfig.prefs(this).edit().putInt(key, slider.getProgress() + min).apply(); Lab.refresh(this); build(); }).setNegativeButton("取消", null).show();
     }
     private void fail(String message) { Lab.MAIN.post(() -> { if (!isFinishing() && !isDestroyed()) LabUi.notice(this, message); }); }
