@@ -180,6 +180,9 @@ final class LabUi {
                 p.setStyle(Paint.Style.STROKE);
                 if (kind.equals("close")) { c.drawLine(6,6,18,18,p); c.drawLine(18,6,6,18,p); }
                 else if (kind.equals("back")) { path(c, new float[]{14,5,7,12,14,19}); }
+                else if (kind.equals("history")) { c.drawArc(new RectF(4,4,21,21), -155, 300, false, p); path(c,new float[]{3,3,3,9,9,9}); path(c,new float[]{12,7,12,13,16,15}); }
+                else if (kind.equals("up")) { path(c,new float[]{6,14,12,8,18,14}); }
+                else if (kind.equals("down")) { path(c,new float[]{6,10,12,16,18,10}); }
                 else if (kind.equals("pause")) { c.drawLine(9,5,9,19,p); c.drawLine(15,5,15,19,p); }
                 else if (kind.equals("play")) { path(c,new float[]{8,4,19,12,8,20,8,4}); }
                 else if (kind.equals("check")) { path(c,new float[]{5,12,10,17,20,6}); }

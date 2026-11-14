@@ -42,11 +42,40 @@ JSON_ARRAY = r'''package org.json;import java.util.*;public class JSONArray{
 HARNESS = r'''package mi.tiktokmi;import java.io.*;import java.nio.file.*;import java.util.*;
 public class Test {
  static void check(boolean v,String what){if(!v)throw new AssertionError(what);}
+ static void history(android.content.Context c)throws Exception{
+  check(LabStore.history(c,"history").isEmpty(),"new account has no generated history");
+  LabStore.remember(c,snapshot("history","metadata"));
+  LabStore.update(c,"history","partial",r->{r.cues.add(new LabCue(0,0,100,"partial",""));r.error="interrupted";});
+  check(LabStore.history(c,"history").isEmpty(),"metadata, failed tasks and incomplete checkpoints are excluded");
+  for(int i=0;i<502;i++){final int n=i;LabStore.update(c,"history","v"+i,r->{r.summary="summary "+n;r.favorite=n==0;});}
+  List<LabRecord> entries=LabStore.history(c,"history");
+  check(entries.size()==500&&entries.get(0).id.equals("v501")&&entries.get(499).id.equals("v2"),"history keeps the latest 500 in generation order");
+  LabStore.update(c,"history","v2",r->{r.favorite=true;r.tags.add("tag");r.error="failed retry";});
+  check(LabStore.history(c,"history").get(0).id.equals("v501"),"metadata and errors do not reorder results");
+  LabStore.update(c,"history","v0",r->r.title="changed title");
+  check(LabStore.history(c,"history").size()==500&&LabStore.history(c,"history").get(0).id.equals("v501"),"evicted entries do not return on metadata edits");
+  check(LabStore.get(c,"history","v0").favorite&&LabStore.get(c,"history","v1").summary.equals("summary 1"),"retention preserves saved library content and favorites");
+  LabStore.update(c,"history","v0",r->r.saveSummary(false,"summary 0","new request"));
+  check(LabStore.history(c,"history").get(0).id.equals("v0")&&LabStore.history(c,"history").size()==500,"successful regeneration reenters history without duplicates");
+  LabStore.update(c,"history","partial",r->r.transcriptionComplete=true);
+  check(LabStore.history(c,"history").get(0).id.equals("partial"),"completed original subtitles are retained even if translation is unfinished");
+  LabStore.update(c,"history","partial",r->{r.cues.get(0).translation="translated";r.saveSummary(true,"visual result","request");});
+  entries=LabStore.history(c,"history");int matches=0;for(LabRecord r:entries)if(r.id.equals("partial"))matches++;
+  check(matches==1&&entries.size()==500&&entries.get(0).visualSummary.equals("visual result"),"subtitles and both summaries share one video history entry");
+  check(LabStore.history(c,"another-history").isEmpty(),"history is account isolated");
+  LabStore.delete(c,"history","v501");
+  check(LabStore.history(c,"history").size()==499,"deleting a library record removes its history reference");
+  LabStore.update(c,"history","replacement",r->r.summary="replacement");
+  LabRecord old=snapshot("migration","old-result");old.summary="legacy summary";old.updatedAt=7;
+  write(new File(LabStore.directory(c,"migration",old.id),"record.json"),old.json().toString());
+  check(LabStore.history(c,"migration").size()==1,"existing generated results are backfilled on first access");
+ }
  static void write(File f,String s)throws Exception{f.getParentFile().mkdirs();Files.writeString(f.toPath(),s);}
  static LabRecord snapshot(String scope,String id){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.title="A \"title\"\n中文";r.sources.add("https://example.test/one");return r;}
  public static void main(String[] args)throws Exception{
   android.content.Context c=new android.content.Context(new File(args[0]));
-  if(args.length>1){LabRecord r=LabStore.get(c,"one","a");check(r!=null&&r.summary.equals("saved summary")&&r.favorite&&r.tags.size()==1&&r.bilingualComplete()&&r.asrModel.equals("whisper-1")&&r.summaryGeneration.equals("summary config")&&r.visualGeneration.equals("visual config"),"fresh process reads the complete record and its original transcription model");return;}
+  if(args.length>1){check(LabStore.history(c,"history").size()==500&&LabStore.history(c,"history").get(0).id.equals("replacement"),"bounded history survives a fresh process");LabRecord r=LabStore.get(c,"one","a");check(r!=null&&r.summary.equals("saved summary")&&r.favorite&&r.tags.size()==1&&r.bilingualComplete()&&r.asrModel.equals("whisper-1")&&r.summaryGeneration.equals("summary config")&&r.visualGeneration.equals("visual config"),"fresh process reads the complete record and its original transcription model");return;}
+  history(c);
   LabRecord legacy=LabRecord.from(new org.json.JSONObject("{\"version\":1,\"scope\":\"legacy\",\"id\":\"old\"}"));check(legacy.asrModel.isEmpty()&&legacy.summaryGeneration.isEmpty()&&legacy.visualGeneration.isEmpty()&&legacy.lastGeneration.isEmpty(),"older library records keep an unspecified transcription model");
   LabRecord source=snapshot("one","a");source.summary="untrusted snapshot";LabRecord initial=LabStore.remember(c,source);
   check(initial.summary.isEmpty()&&!initial.favorite,"remember accepts only source metadata");

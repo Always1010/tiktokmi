@@ -147,7 +147,7 @@ final class LabOverlay {
     }
     private String menuState() {
         return (record!=null&&record.favorite)+":"+offline+":"+hasSummary()+":"
-                +(record!=null&&record.bilingualComplete())+":"+(record!=null&&record.hasSubtitles())+":"+subtitles.isVisible();
+                +LabMenuItems.read(activity).toString()+":"+(record!=null&&record.bilingualComplete())+":"+(record!=null&&record.hasSubtitles())+":"+subtitles.isVisible();
     }
     private void rebuildMenu() {
         if(activity.isFinishing()||activity.isDestroyed()||host.getWidth()==0)return;
@@ -164,8 +164,12 @@ final class LabOverlay {
         });
         tile(icons,labels,actions,record!=null&&record.favorite?"star":"star_outline",record!=null&&record.favorite?"取消收藏":"加入收藏",this::favorite);
         tile(icons,labels,actions,"download",offline?"已离线保存":"离线保存",()->{closeMenu();Lab.current(activity,r->{LabJobs.download(activity,r);LabUi.notice(activity,"已加入下载任务");load();});});
+        tile(icons,labels,actions,"history","生成历史",()->{closeMenu();Lab.open(activity,"history",null);});
         tile(icons,labels,actions,"folder","我的资料库",()->{closeMenu();Lab.open(activity,"library",null);});
         tile(icons,labels,actions,"tune","实验设置",()->{closeMenu();Lab.open(activity,"settings",null);});
+        tile(icons,labels,actions,"key","API 管理",()->{closeMenu();Lab.open(activity,"api",null);});
+        tile(icons,labels,actions,"captions","字幕设置",()->{closeMenu();Lab.open(activity,"subtitles",null);});
+        tile(icons,labels,actions,"palette","浮球与小窗",()->{closeMenu();Lab.open(activity,"appearance",null);});
         LabMenuAppearance appearance=LabMenuAppearance.read(activity);
         android.widget.CheckBox screenshots=new android.widget.CheckBox(activity);
         screenshotOption=screenshots;
@@ -177,9 +181,20 @@ final class LabOverlay {
         boolean light=ink==LabUi.INK;
         int[] colors={ink,hasSummary()?(light?0xFF7151B8:0xFFBCA4EF):ink,
                 record!=null&&record.favorite?(light?0xFFA66B00:0xFFFFCE63):ink,
-                offline?(light?0xFF2468B4:0xFF82BAFF):ink,ink,ink};
+                offline?(light?0xFF2468B4:0xFF82BAFF):ink,ink,ink,ink,ink,ink,ink};
+        ArrayList<String> selectedIcons=new ArrayList<>(),selectedLabels=new ArrayList<>();
+        ArrayList<Runnable> selectedActions=new ArrayList<>();
+        java.util.List<LabMenuItems.Tool> selected=LabMenuItems.read(activity);
+        int[] selectedColors=new int[selected.size()+1];
+        for(int i=0;i<selected.size();i++){
+            int index=selected.get(i).ordinal();
+            selectedIcons.add(icons.get(index));selectedLabels.add(labels.get(index));selectedActions.add(actions.get(index));
+            selectedColors[i]=colors[index];
+        }
+        tile(selectedIcons,selectedLabels,selectedActions,"edit","编辑菜单",()->{closeMenu();Lab.open(activity,"menu_tools",null);});
+        selectedColors[selected.size()]=ink;
         menuState=menuState();
-        View grid=LabMenuView.create(activity,appearance,icons.toArray(new String[0]),labels.toArray(new String[0]),actions.toArray(new Runnable[0]),screenshots,colors);
+        View grid=LabMenuView.create(activity,appearance,selectedIcons.toArray(new String[0]),selectedLabels.toArray(new String[0]),selectedActions.toArray(new Runnable[0]),screenshots,selectedColors);
         android.graphics.Rect visible=new android.graphics.Rect();host.getWindowVisibleDisplayFrame(visible);
         int inset=LabUi.dp(activity,8),width=Math.max(1,Math.min(LabMenuView.preferredWidth(activity,appearance),visible.width()-2*inset));
         grid.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));

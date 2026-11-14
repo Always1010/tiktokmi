@@ -158,6 +158,8 @@ class LabConfig{
  static class Prefs{final java.util.Map<String,Object> data=new java.util.HashMap<>();
   boolean getBoolean(String key,boolean fallback){Object v=data.get(key);return v instanceof Boolean?(Boolean)v:fallback;}
   float getFloat(String key,float fallback){Object v=data.get(key);return v instanceof Float?(Float)v:fallback;}
+  String getString(String key,String fallback){Object v=data.get(key);return v==null?fallback:(String)v;}
+  Prefs putString(String key,String value){data.put(key,value);return this;}
   Prefs edit(){return this;}Prefs putFloat(String key,float value){data.put(key,value);return this;}
   Prefs putBoolean(String key,boolean value){data.put(key,value);return this;}void apply(){}}
 }
@@ -168,7 +170,7 @@ class Lab{
  static boolean accepting=true,delayed;static final java.util.Queue<Runnable> tasks=new java.util.ArrayDeque<>();
  static void io(Runnable r){enqueue(r);}static boolean enqueue(Runnable r){if(!accepting)return false;if(delayed)tasks.add(r);else r.run();return true;}
  static void current(android.app.Activity a,java.util.function.Consumer<LabRecord> action){action.accept(new LabRecord());}
- static void open(android.app.Activity a,String screen,LabRecord record){}static void confirmAi(android.app.Activity a,LabRecord r,Runnable action){}
+ static String opened="";static void open(android.app.Activity a,String screen,LabRecord record){opened=screen;}static void confirmAi(android.app.Activity a,LabRecord r,Runnable action){}
 }
 """,
     "mi/tiktokmi/LabPanels.java": "package mi.tiktokmi;class LabPanels{static boolean showing;static boolean shown(android.app.Activity a){return showing;}static void changed(android.app.Activity a){}}",
@@ -192,7 +194,7 @@ class LabPlayback{static boolean showing;static boolean visible(android.app.Acti
     "mi/tiktokmi/LabBubbleAppearance.java": "package mi.tiktokmi;class LabBubbleAppearance{static int size(android.content.Context c){return 36;}static int opacity(android.content.Context c){return 75;}static int touchSize(android.content.Context c){return 48;}}",
     "mi/tiktokmi/LabSummaryWindow.java": 'package mi.tiktokmi;class LabSummaryWindow{static final String SCREENSHOTS="summary_include_screenshots";static void dismiss(android.app.Activity a){}static void accountChanged(){}static void playbackChanged(){}static void showForPlayback(android.app.Activity a,LabRecord r,boolean visual){}}',
     "mi/tiktokmi/LabMenuAppearance.java": "package mi.tiktokmi;class LabMenuAppearance{int inkColor(){return LabUi.INK;}int cornerRadiusDp=24,blurStrength;float scale(){return 1;}int blurRadiusDp(){return 0;}int effectiveDimPercent(boolean blur){return 0;}static LabMenuAppearance read(android.content.Context c){return new LabMenuAppearance();}}",
-    "mi/tiktokmi/LabMenuView.java": "package mi.tiktokmi;class LabMenuView{static android.view.View create(android.content.Context c,LabMenuAppearance a,String[] icons,String[] labels,Runnable[] actions,android.widget.CheckBox footer,int[] colors){return new android.view.View(c);}static int preferredWidth(android.content.Context c,LabMenuAppearance a){return 252;}}",
+    "mi/tiktokmi/LabMenuView.java": "package mi.tiktokmi;class LabMenuView{static String[] shown;static Runnable[] taps;static int[] tint;static android.view.View create(android.content.Context c,LabMenuAppearance a,String[] icons,String[] labels,Runnable[] actions,android.widget.CheckBox footer,int[] colors){shown=labels;taps=actions;tint=colors;return new android.view.View(c);}static int preferredWidth(android.content.Context c,LabMenuAppearance a){return 252;}}",
 }
 
 HARNESS = r'''package mi.tiktokmi;
@@ -225,7 +227,19 @@ public class Test{
  static void seed(float x,float y,boolean normalized){LabConfig.values.putFloat("bubble_x",x).putFloat("bubble_y",y).putBoolean("bubble_position_v2",normalized);}
  public static void main(String[] args)throws Exception{
   String scenario=args[0];
-  if(scenario.equals("panels")){
+  if(scenario.equals("tools")){
+   create(false,false,false);Object overlay=field(LabOverlay.class,"current");
+   java.lang.reflect.Method toggle=LabOverlay.class.getDeclaredMethod("toggleMenu");toggle.setAccessible(true);
+   LabMenuItems.save(activity,java.util.Arrays.asList(LabMenuItems.Tool.API,LabMenuItems.Tool.HISTORY,LabMenuItems.Tool.SUMMARY));
+   toggle.invoke(overlay);
+   check(java.util.Arrays.equals(LabMenuView.shown,new String[]{"API 管理","生成历史","AI 总结","编辑菜单"}),"configured menu order is rendered with a permanent edit entry");
+   check(LabMenuView.tint.length==LabMenuView.shown.length,"dynamic colors match the reordered tools");
+   LabMenuView.taps[1].run();check(Lab.opened.equals("history"),"reordered history tool opens history");
+   toggle.invoke(overlay);LabMenuView.taps[0].run();check(Lab.opened.equals("api"),"reordered API tool retains its action");
+   LabMenuItems.save(activity,new java.util.ArrayList<>());toggle.invoke(overlay);
+   check(LabMenuView.shown.length==1&&LabMenuView.shown[0].equals("编辑菜单"),"empty tool list still offers editing");
+   LabMenuView.taps[0].run();check(Lab.opened.equals("menu_tools"),"empty menu can be edited");
+  }else if(scenario.equals("panels")){
    LabRecord.captions=true;create(false,false,false);Object overlay=field(LabOverlay.class,"current");
    LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
    java.lang.reflect.Method toggle=LabOverlay.class.getDeclaredMethod("toggleMenu");toggle.setAccessible(true);toggle.invoke(overlay);
@@ -318,6 +332,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_visible_layout_drag_and_position_restore(self):
         sources = dict(DOUBLES)
+        sources["mi/tiktokmi/LabMenuItems.java"] = (ROOT / "inject/java/mi/tiktokmi/LabMenuItems.java").read_text()
         sources["mi/tiktokmi/LabCaptionState.java"] = (ROOT / "inject/java/mi/tiktokmi/LabCaptionState.java").read_text()
         sources["mi/tiktokmi/LabOverlay.java"] = (ROOT / "inject/java/mi/tiktokmi/LabOverlay.java").read_text()
         sources["mi/tiktokmi/Test.java"] = HARNESS
@@ -335,7 +350,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions", "panels"):
+            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions", "panels", "tools"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

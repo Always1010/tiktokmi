@@ -66,8 +66,18 @@ public class MenuAppearanceHarness {
   }
   p.edit().putBoolean("enabled",true).putString("model","selected-model").putString("api_key","keep-existing-secret")
    .putInt("subtitle_size",21).putInt("menu_appearance_future",42).apply();
-  LabMenuAppearance.reset(c);defaults(LabMenuAppearance.read(c));
+  java.util.List<LabMenuItems.Tool> defaults=LabMenuItems.read(c);
+  check(defaults.contains(LabMenuItems.Tool.HISTORY),"new menus include generation history");
+  java.util.List<LabMenuItems.Tool> tools=LabMenuItems.decode("SUMMARY,UNKNOWN,HISTORY,SUMMARY,SETTINGS");
+  check(tools.size()==3&&tools.get(0)==LabMenuItems.Tool.SUMMARY&&tools.get(1)==LabMenuItems.Tool.HISTORY,"decode preserves order and removes duplicates and unknown tools");
+  tools=LabMenuItems.move(tools,LabMenuItems.Tool.SETTINGS,LabMenuItems.Tool.SUMMARY);
+  LabMenuItems.save(c,tools);
+  check(LabMenuItems.read(c).equals(tools)&&tools.get(0)==LabMenuItems.Tool.SETTINGS,"reordered tools survive reopening");
+  LabMenuAppearance.reset(c);check(LabMenuItems.read(c).equals(tools),"appearance reset preserves menu tools");defaults(LabMenuAppearance.read(c));
   check(p.getBoolean("enabled",false)&&p.getString("model","").equals("selected-model")&&p.getString("api_key","").equals("keep-existing-secret")&&p.getInt("subtitle_size",0)==21&&p.getInt("menu_appearance_future",0)==42,"reset only removes the six menu appearance preferences");
+  LabMenuItems.save(c,new java.util.ArrayList<>());check(LabMenuItems.read(c).isEmpty(),"all optional tools may be removed");
+  p.edit().putInt("menu_tools",23).apply();check(LabMenuItems.read(c).equals(defaults),"wrong preference type recovers defaults");
+  LabMenuItems.save(c,LabMenuItems.defaults());check(LabMenuItems.read(c).equals(defaults),"tools can be reset independently");
   check(!p.contains("menu_appearance_background")&&!p.contains("menu_appearance_radius"),"reset removes saved overrides");
  }
 }
@@ -82,6 +92,7 @@ class LabMenuAppearanceRuntimeTest(unittest.TestCase):
         sources["mi/tiktokmi/LabMenuAppearance.java"] = (
             ROOT / "inject/java/mi/tiktokmi/LabMenuAppearance.java"
         ).read_text(encoding="utf-8")
+        sources["mi/tiktokmi/LabMenuItems.java"] = (ROOT / "inject/java/mi/tiktokmi/LabMenuItems.java").read_text()
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             for name, source in sources.items():

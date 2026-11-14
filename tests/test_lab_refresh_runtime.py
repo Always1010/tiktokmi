@@ -15,7 +15,7 @@ class LabRefreshRuntimeTest(unittest.TestCase):
     def test_refresh_bursts_rejection_navigation_and_deleted_records(self):
         source = (ROOT / "inject/java/mi/tiktokmi/LabPage.java").read_text()
         methods = "\n".join(method(source, signature) for signature in (
-            "private boolean active(", "private boolean beginLoad(", "private void finishLoad(",
+            "private boolean browsing(", "private boolean active(", "private boolean beginLoad(", "private void finishLoad(",
             "private void loadLibrary(", "private void libraryLoadError(", "private void loadRecord(",
             "private void reload(", "private boolean owns(", "private void edit(",
             "private void generate(", "private void summarize(", "private void requestSummary(", "private void paintSummary(",
@@ -73,6 +73,7 @@ public class LabActivity extends Context{
             "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="one",id="video",error="",summary="",visualSummary="";boolean sentenceTranslationPending;LabRecord copy(){return this;}boolean bilingualComplete(){return true;}}',
             "mi/tiktokmi/LabStore.java": '''package mi.tiktokmi;import java.util.*;import java.io.*;import android.content.*;class LabStore{
  static boolean missing,fail;static int writes;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static void update(Context c,String owner,String id,Editor e){writes++;}
+ static List<LabRecord> history(Context c,String owner){return list(c,owner);}
  static List<LabRecord> list(Context c,String owner){if(fail)throw new IllegalStateException();return new ArrayList<>();}
  static LabRecord get(Context c,String owner,String id){return missing?null:saved;}static boolean offline(Context c,LabRecord r){return false;}static File video(Context c,LabRecord r){return null;}}''',
             "mi/tiktokmi/LabJobs.java": '''package mi.tiktokmi;class LabJobs{static int summaries;static boolean forced,selectedVisual;static boolean busy(LabRecord r){return false;}static String kind(LabRecord r){return "";}

@@ -32,7 +32,7 @@ public class LabActivity extends Activity {
  List<LabRecord> visibleRecords=new ArrayList<>();LabRecord record;int opens;long nativePosition;void openNative(LabRecord r,long position){opens++;nativePosition=position;}boolean destroyed;boolean isFinishing(){return false;}boolean isDestroyed(){return destroyed;}
  void build(){}
 ''' + "\n".join(method(source, name) for name in (
-            "private static String safePage(", "private void navigate(",
+            "private boolean browsing(", "private static String safePage(", "private void navigate(",
             "public void onBackPressed(", "private void performBack(", "void seekSummary(", "private void seek(",
         )) + '''
  static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
@@ -55,6 +55,8 @@ public class LabActivity extends Activity {
   nested.onBackPressed();check(nested.page.equals("library")&&!nested.finished,"record returns to library");
   nested.onBackPressed();check(nested.finished,"library then returns to originating video");
   check(safePage("watch").equals("library"),"old custom playback state restores safely to library");
+  LabActivity history=new LabActivity();history.navigate("history","",false);history.navigate("detail","video",false);history.onBackPressed();
+  check(history.page.equals("history"),"history detail returns to history");history.onBackPressed();check(history.page.equals("library"),"history returns to its library caller");
   LabActivity reader=new LabActivity();reader.page="detail";reader.recordId="video";reader.record=new LabRecord();
   reader.seekSummary("one","video",4321);check(reader.opens==1&&reader.nativePosition==4321,"summary timestamp opens native playback");
   int opens=reader.opens;reader.seekSummary("two","video",1000);reader.seekSummary("one","other",1000);
@@ -66,7 +68,7 @@ public class LabActivity extends Activity {
   check(library.opens==1&&library.nativePosition==3000&&library.page.equals("library"),"library summary keeps library page and opens native queue at time");
   LabPlayback.showing=true;int libraryOpens=library.opens;library.seekSummary("one","video",3500);check(library.opens==libraryOpens&&library.finished&&LabPlayback.seeks==2,"library timestamp also seeks matching current video without reloading");LabPlayback.showing=false;
   library.seekSummary("one","missing",3000);check(library.opens==1,"missing result cannot escape the visible queue");
-  for(String page:new String[]{"api","api_edit","models","prompts","subtitles","storage","appearance","menu_appearance"})check(safePage(page).equals(page),"settings child page is accepted");
+  for(String page:new String[]{"api","api_edit","models","prompts","subtitles","storage","appearance","menu_appearance","history","menu_tools"})check(safePage(page).equals(page),"settings child page is accepted");
  }
 }'''
         with tempfile.TemporaryDirectory() as directory:
