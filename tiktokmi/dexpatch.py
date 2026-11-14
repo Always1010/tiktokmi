@@ -976,6 +976,23 @@ def rewrite_anchored(root: str) -> Dict[str, int]:
                     if hits:counts["native comment selection item"]=hits
                     return body
                 text=re.sub(r"(?ms)^\.method public final oX\(Ljava/util/List;\)V.*?^\.end method",native_comment_items,text)
+            if "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration or "Lcom/ss/android/ugc/aweme/feed/model/Video;" in declaration:
+                factory = "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration
+                signature = r"Tp\(LX/0sN6;\)LX/1Cow;" if factory else r"getPlayAddr\(\)Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;"
+                bridge = "operator" if factory else "source"
+                result = "LX/1Cow;" if factory else "Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;"
+                def library_bridge(match):
+                    body = match.group(0)
+                    if "LabNativeLibrary;->" + bridge in body: return body
+                    hook = ("    invoke-static/range {p0 .. p0}, Lmi/tiktokmi/LabNativeLibrary;->" + bridge + "(Ljava/lang/Object;)Ljava/lang/Object;\n"
+                            "    move-result-object v0\n    if-eqz v0, :mi_library_original\n"
+                            "    check-cast v0, " + result + "\n    return-object v0\n    :mi_library_original\n")
+                    body, hits = re.subn(r"(?m)^(    (?:move|const|invoke|sget|iget|new|return|if|check)[\w/-]*(?: |$))", lambda m: hook + m.group(0), body, count=1)
+                    if hits:
+                        label = "native library feed" if factory else "native library local source"
+                        counts[label] = counts.get(label, 0) + 1
+                    return body
+                text = re.sub(r"(?ms)^\.method [^\n]* " + signature + r"\n.*?^\.end method", library_bridge, text)
             if "Lcom/ss/android/ugc/aweme/offlinemode/ui/sheet/OfflineModeSheetPageAssem;" in declaration:
                 def offline_legacy(match):
                     body=match.group(0)
@@ -1775,6 +1792,8 @@ def rewrite_settings_row(root: str, dex: Optional[bytes] = None) -> Dict[str, in
 
 def carries_an_anchor(dex: bytes) -> bool:
     return (any(anchor.encode() in dex for anchor, *_rest in ANCHORED_SOURCES)
+            or defines(dex, "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;")
+            or defines(dex, "Lcom/ss/android/ugc/aweme/feed/model/Video;")
             or defines(dex, BACKGROUND_MODE_CLASS)
             or defines(dex, BACKGROUND_SERVICE)
             or b"onSurfaceTextureUpdated" in dex
@@ -2254,6 +2273,7 @@ def rewrite_targets() -> List[str]:
     for _anchor, _owner, name, _original, replacement, target in ANCHORED_SOURCES:
         out.append("%s->%s%s" % (target, name, replacement))
     out.append("Lmi/tiktokmi/VideoActions;->captureShare(Ljava/lang/Object;)V")
+    out.extend(["Lmi/tiktokmi/LabNativeLibrary;->operator(Ljava/lang/Object;)Ljava/lang/Object;", "Lmi/tiktokmi/LabNativeLibrary;->source(Ljava/lang/Object;)Ljava/lang/Object;"])
     out.extend(["Lmi/tiktokmi/OfflineComments;->closed(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->nativeTask(Ljava/lang/String;)Ljava/lang/Object;", "Lmi/tiktokmi/OfflineComments;->nativeObservable(Ljava/lang/String;)Ljava/lang/Object;"])
     out.extend(["Lmi/tiktokmi/OfflineComments;->closed(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->nativeTask(Ljava/lang/String;)Ljava/lang/Object;", "Lmi/tiktokmi/OfflineComments;->nativeObservable(Ljava/lang/String;)Ljava/lang/Object;"])
     out.extend(["Lmi/tiktokmi/OfflineChoices;->counts(Ljava/util/List;)Ljava/util/List;", "Lmi/tiktokmi/OfflineChoices;->row(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "Lmi/tiktokmi/OfflineChoices;->validCount(Ljava/util/List;Ljava/lang/Object;)Z", "Lmi/tiktokmi/OfflineChoices;->legacy(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->cached(Ljava/lang/Object;Ljava/lang/String;)V", "Lmi/tiktokmi/OfflineComments;->content(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->bottom(Landroid/view/View;)Landroid/view/View;"])

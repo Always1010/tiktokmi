@@ -47,7 +47,7 @@ final class LabOverlay {
         int touch=LabUi.dp(a,LabBubbleAppearance.touchSize(a));
         FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(touch,touch,Gravity.TOP|Gravity.LEFT);
         host.addView(bubble,size); installDrag();
-        subtitles=new LabSubtitleWindow(a,host,()->CAPTIONS.set(selectedKey,false));
+        subtitles=new LabSubtitleWindow(a,host,()->CAPTIONS.set(activity,selectedKey,false));
         host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{ if(r-l!=or-ol||b-t!=ob-ot)closeMenu(); });
         // A GONE bubble is measured only when playback becomes visible. The
         // host itself need not resize then, or when the window insets change.
@@ -107,7 +107,7 @@ final class LabOverlay {
         load();
     }
     private void renderSubtitles() {
-        boolean wanted=CAPTIONS.wanted(selectedKey,LabConfig.autoCaptions(activity));
+        boolean wanted=CAPTIONS.wanted(activity,selectedKey);
         if(record==null||!record.scope.equals(LabPlayback.scope())||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||!LabPlayback.visible(activity)){subtitles.hide();return;}
         subtitles.render(record,LabPlayback.position(),record.durationMs>0?record.durationMs:LabPlayback.duration(),LabPlayback.playing());
     }
@@ -215,9 +215,9 @@ final class LabOverlay {
         closeMenu();Lab.current(activity,r->{
             boolean same=current==this&&r.key().equals(selectedKey);if(same)record=r;
             if(r.bilingualComplete()){
-                if(same){boolean show=!subtitles.isVisible();CAPTIONS.set(selectedKey,show);if(show){subtitles.restore();LabUi.notice(activity,"已读取保存的字幕");}renderSubtitles();}
+                if(same){boolean show=!subtitles.isVisible();CAPTIONS.set(activity,selectedKey,show);if(show){subtitles.restore();LabUi.notice(activity,"已读取保存的字幕");}renderSubtitles();}
             }else Lab.confirmAi(activity,r,()->{
-                if(current==this&&r.key().equals(selectedKey)){CAPTIONS.set(selectedKey,true);subtitles.restore();}
+                if(current==this&&r.key().equals(selectedKey)){CAPTIONS.set(activity,selectedKey,true);subtitles.restore();}
                 LabJobs.generate(activity,r);load();
             });
         });

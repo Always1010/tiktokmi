@@ -21,6 +21,7 @@ final class Lab {
     static boolean enabled() { return enabled; }
     static void resumed(Activity a) {
         try {
+            LabNativeLibrary.resumed(a);
             enabled = !Version.LITE && LabConfig.enabled(a);
             if (enabled && !(a instanceof LabActivity)) { LabPlayback.seed(a); LabOverlay.attach(a); }
             else LabOverlay.detach(null);
@@ -29,6 +30,7 @@ final class Lab {
     }
     static void paused(Activity a) { LabOverlay.detach(a); }
     static void accountChanged() {
+        LabNativeLibrary.accountChanged();
         MAIN.post(() -> {
             LabPlayback.clear();Activity a=Watch.here();
             if(a!=null&&!(a instanceof LabActivity))LabPlayback.seed(a);
@@ -54,10 +56,13 @@ final class Lab {
         if (snapshot == null) { LabUi.notice(a, "当前没有可处理的视频"); return; }
         WeakReference<Activity> weak = new WeakReference<>(a);
         Context app=a.getApplicationContext();
+        final Object nativePost = VideoActions.downloadPost(a);
+        final long nativeRevision = LabStore.coverRevision();
         if (!enqueue(() -> {
             try {
                 if (!snapshot.scope.equals(LabPlayback.scope())) return;
                 LabRecord record = LabStore.remember(app, snapshot);
+                LabNativeLibrary.capture(app, record, nativePost, nativeRevision);
                 LabCovers.prefetch(app, record);
                 MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); });
             } catch (Exception error) {

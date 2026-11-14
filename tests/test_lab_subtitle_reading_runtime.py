@@ -74,7 +74,16 @@ public class Test {
   check(duplicated.get(0).id!=duplicated.get(1).id&&duplicated.get(0).endMs<=800&&duplicated.get(1).startMs<800,"duplicate source IDs do not override positional timing");
   check(duplicated.get(1).sourceIds.equals(Arrays.asList(7,7)),"mapping retains each contributing source occurrence");
   check(LabCue.from(new JSONObject("{\"id\":4,\"text\":\"legacy\"}")).sourceIds.isEmpty(),"legacy raw cues require no source mapping");
-  text(LabSubtitleReading.project(list(cue(1,0,1000,"Unfinished",""),cue(2,9000,10000,"last fragment",""))),"Unfinished last fragment");
+  List<LabCue> pause=list(cue(1,0,1000,"Unfinished","未结束"),cue(2,2500,3500,"last fragment","最后一段"));
+  text(LabSubtitleReading.project(pause),"Unfinished","last fragment");
+  text(LabSubtitleReading.translationUnits(pause),"Unfinished","last fragment");
+  check(LabSubtitleReading.project(pause).get(0).endMs==1000&&LabSubtitleReading.project(pause).get(1).startMs==2500,"long silence retains provider edges instead of stretching across the pause");
+  text(LabSubtitleReading.project(list(cue(1,0,1000,"Unfinished",""),cue(2,2499,3500,"last fragment",""))),"Unfinished last fragment");
+  text(LabSubtitleReading.project(list(cue(1,0,1000,"Unfinished",""),cue(2,9000,10000,"last fragment",""))),"Unfinished","last fragment");
+  LabRecord paused=new LabRecord();paused.cues=pause;paused.sentenceCues=list(cue(1,0,3500,"Unfinished last fragment","旧译文"));paused.sentenceSourceHash=LabSubtitleReading.fingerprint(pause);
+  String beforePause=paused.json().toString();
+  text(LabSubtitleReading.display(paused,true),"Unfinished","last fragment");
+  check(paused.json().toString().equals(beforePause)&&LabSubtitleReading.display(paused,false)==pause,"changed reading boundaries preserve original and previously saved translation tracks");
   check(LabSubtitleReading.project(Collections.<LabCue>emptyList()).isEmpty(),"empty captions stay empty");
   List<LabCue> gaps=list(cue(1,1000,2000,"First.","第一句。"),cue(2,2500,3000,"Second.","第二句。"),cue(3,10000,11000,"Third.","第三句。"));
   check(LabSubtitleReading.activeIndex(gaps,999,true,true)==-1&&LabSubtitleReading.activeIndex(gaps,-1,false,true)==-1,"holding never borrows a future cue before the first subtitle");

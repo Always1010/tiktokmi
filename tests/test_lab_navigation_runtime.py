@@ -18,7 +18,7 @@ class LabNavigationRuntimeTest(unittest.TestCase):
 class Activity {boolean finished;public void onBackPressed(){finished=true;}}
 class Field {String text="draft";void setText(String v){text=v;}}
 class LabRecord {String scope="one",id="video";long durationMs=10000;}
-class FakePlayer {int position,starts;void seekTo(int p){position=p;}void start(){starts++;}}
+class LabNativeLibrary {static boolean returning;static int returns;static boolean returnTo(Object activity,String id,long position){if(returning)returns++;return returning;}}
 class LabPlayback {static String owner="one",current="video";static int seeks;static String scope(){return owner;}static boolean seek(String id,long p){if(!id.equals(current))return false;seeks++;return true;}}
 class Lab {static int opened;static void openTikTok(Object a){opened++;}}
 class LabUi {static String notice="";static void notice(Object a,String text){notice=text;}}
@@ -27,7 +27,7 @@ class LabAiSettings {boolean blocked;boolean confirmLeave(Runnable leave){return
 public class LabActivity extends Activity {
  String page="library",recordId="",detailTab="subtitles",scope="one";boolean visual,autoSummary,waitingForSubtitles,descriptionExpanded,startAfterSeek;int savedPosition;
  Field question=new Field();LabApiSettings apiEditor;LabAiSettings aiEditor;ArrayList<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();
- LabRecord record;FakePlayer player;boolean destroyed;boolean isFinishing(){return false;}boolean isDestroyed(){return destroyed;}
+ List<LabRecord> visibleRecords=new ArrayList<>();LabRecord record;int opens;long nativePosition;void openNative(LabRecord r,long position){opens++;nativePosition=position;}boolean destroyed;boolean isFinishing(){return false;}boolean isDestroyed(){return destroyed;}
  void build(){}
 ''' + "\n".join(method(source, name) for name in (
             "private static String safePage(", "private void navigate(",
@@ -52,18 +52,16 @@ public class LabActivity extends Activity {
   nested.onBackPressed();check(nested.page.equals("detail")&&nested.recordId.equals("first-video"),"legacy question view preserves selected record");
   nested.onBackPressed();check(nested.page.equals("library")&&!nested.finished,"record returns to library");
   nested.onBackPressed();check(nested.finished,"library then returns to originating video");
-  nested.navigate("watch","first-video",false);nested.recordId="second-video";nested.navigate("detail","second-video",false);nested.onBackPressed();
-  check(nested.page.equals("watch")&&nested.recordId.equals("second-video"),"details return to the selected video in the playback queue");nested.onBackPressed();check(nested.page.equals("library"),"playback returns directly to library without traversing swiped videos");
-  LabActivity reader=new LabActivity();reader.page="detail";reader.recordId="video";reader.record=new LabRecord();reader.player=new FakePlayer();
-  reader.seekSummary("one","video",4321);check(reader.player.position==4321&&reader.player.starts==1&&reader.savedPosition==4321,"summary time seeks and starts the offline player");
-  reader.seekSummary("one","video",50000);check(reader.player.position==9999,"offline summary seek is clamped to video duration");
-  int starts=reader.player.starts;reader.seekSummary("two","video",1000);reader.seekSummary("one","other",1000);
+  check(safePage("watch").equals("library"),"old custom playback state restores safely to library");
+  LabActivity reader=new LabActivity();reader.page="detail";reader.recordId="video";reader.record=new LabRecord();
+  reader.seekSummary("one","video",4321);check(reader.opens==1&&reader.nativePosition==4321,"summary timestamp opens native playback");
+  int opens=reader.opens;reader.seekSummary("two","video",1000);reader.seekSummary("one","other",1000);
   LabPlayback.owner="two";reader.seekSummary("one","video",1000);LabPlayback.owner="one";reader.destroyed=true;reader.seekSummary("one","video",1000);reader.destroyed=false;
-  check(reader.player.starts==starts,"stale account, video and destroyed reader cannot control offline playback");
-  reader.player=null;reader.seekSummary("one","video",2500);check(LabPlayback.seeks==1&&Lab.opened==1,"same native video seeks and returns to TikTok");
-  LabPlayback.current="other";reader.seekSummary("one","video",2500);check(LabPlayback.seeks==1&&Lab.opened==1&&!LabUi.notice.isEmpty(),"unrelated native video is never controlled");
-  LabActivity library=new LabActivity();library.seekSummary("one","video",3000);
-  check(library.page.equals("detail")&&library.recordId.equals("video")&&library.savedPosition==3000&&library.startAfterSeek,"a summary opened from the library enters its own video and defers the requested seek");
+  check(reader.opens==opens,"stale account, video and destroyed reader cannot open playback");
+  LabNativeLibrary.returning=true;reader.seekSummary("one","video",2500);check(reader.opens==opens&&LabNativeLibrary.returns==1,"existing native queue is reused for timestamp jump");
+  LabActivity library=new LabActivity();library.visibleRecords.add(new LabRecord());library.seekSummary("one","video",3000);
+  check(library.opens==1&&library.nativePosition==3000&&library.page.equals("library"),"library summary keeps library page and opens native queue at time");
+  library.seekSummary("one","missing",3000);check(library.opens==1,"missing result cannot escape the visible queue");
   for(String page:new String[]{"api","api_edit","models","prompts","subtitles","storage","appearance","menu_appearance"})check(safePage(page).equals(page),"settings child page is accepted");
  }
 }'''

@@ -80,33 +80,21 @@ public class Test{
                 run = subprocess.run(["java", "-cp", directory, "mi.tiktokmi.Test", str(work / "app")] + suffix, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
-    def test_result_order_boundaries_and_stale_player_callbacks(self):
-        player = (ROOT / "inject/java/mi/tiktokmi/LabLibraryPlayer.java").read_text()
-        harness = '''package mi.tiktokmi;import java.util.*;
-class LabPlayback{static String owner="one";static String scope(){return owner;}}
-class Host{boolean destroyed,finishing;Object getApplicationContext(){return this;}boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}}
-class Lab{static boolean accept=true;static final List<Runnable> tasks=new ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;tasks.add(r);return true;}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}static void one(){tasks.remove(0).run();}}
-class LabStore{static LabRecord result=new LabRecord();static LabRecord get(Object c,String scope,String id){return result;}}
-class LabSubtitleReading{static List<LabCue> display(Object c,LabRecord r){return r.cues;}}
-class Status{void setText(String s){}}
-class VideoView{}
-public class Player{
- LabRecord record=new LabRecord();List<LabCue> cues=new ArrayList<>();Status status=new Status();boolean refreshing,refreshPending;int refreshGeneration,loadTicket,paints,releases;void paintButtons(){paints++;}void releaseVideo(){releases++;}
- boolean closed,active=true;int mediaTicket=7;Host host=new Host();LabVideoQueue queue=new LabVideoQueue("one",Arrays.asList("a","b","c"),"b");VideoView video=new VideoView();
-''' + method(player, "private boolean valid(") + method(player, "private boolean owns(") + method(player, "void refresh(") + '''
- static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
+    def test_result_order_boundaries_and_filters(self):
+        harness = r'''package mi.tiktokmi;import java.util.*;
+public class Player {
+ static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
  public static void main(String[] args){
-  List<String> ids=new ArrayList<>(Arrays.asList("a","b","b","c"));Player p=new Player();LabVideoQueue q=new LabVideoQueue("one",ids,"b");ids.clear();
-  check(q.id().equals("b")&&q.ids.size()==3,"queue freezes and deduplicates the selected results");check(q.move(1)&&q.id().equals("c")&&!q.move(1)&&q.id().equals("c"),"last item does not wrap or leave results");check(q.move(-1)&&q.id().equals("b")&&q.move(-1)&&!q.move(-1),"downward navigation respects first item");
-  LabRecord a=new LabRecord();a.id="a";a.title="Drone";a.favorite=true;a.tags.add("tech");LabRecord b=new LabRecord();b.id="b";b.summary="saved coffee";LabRecord c=new LabRecord();c.id="c";c.author="WALKS";
+  List<String> ids=new ArrayList<>(Arrays.asList("a","b","b","c"));LabVideoQueue queue=new LabVideoQueue("one",ids,"b");ids.clear();
+  check(queue.id().equals("b")&&queue.ids.size()==3,"queue freezes and deduplicates selected results");
+  check(queue.move(1)&&queue.id().equals("c")&&!queue.move(1),"last item never wraps");
+  check(queue.move(-1)&&queue.move(-1)&&!queue.move(-1),"first item never wraps");
+  LabRecord a=new LabRecord();a.id="a";a.title="Drone";a.favorite=true;a.tags.add("tech");
+  LabRecord b=new LabRecord();b.id="b";b.summary="saved coffee";LabRecord c=new LabRecord();c.id="c";c.author="WALKS";
   List<LabRecord> records=Arrays.asList(a,b,c);Set<String> offline=new HashSet<>(Arrays.asList("b","c"));
-  check(LabVideoQueue.filter(records,offline,"favorites","tech","drone").equals(Arrays.asList(a)),"favorite, tag and query intersect");check(LabVideoQueue.filter(records,offline,"offline","","saved").equals(Arrays.asList(b)),"summary search obeys offline filter");check(LabVideoQueue.filter(records,offline,"all","","walks").equals(Arrays.asList(c)),"author search is case insensitive");
-  Player refresh=new Player();for(int i=0;i<200;i++)refresh.refresh();check(Lab.tasks.size()==1,"watch notification burst queues one read");Lab.one();check(Lab.tasks.size()==1&&refresh.paints==1,"watch displays completed read and coalesces a single follow-up");Lab.one();check(Lab.tasks.isEmpty()&&!refresh.refreshing&&refresh.paints==2,"watch refresh settles");
-  Lab.accept=false;refresh.refresh();check(!refresh.refreshing,"watch read rejection releases loading state");Lab.accept=true;refresh.refresh();Lab.one();check(refresh.paints==3,"watch can retry after rejection");
-  refresh.refresh();refresh.loadTicket++;refresh.refreshGeneration++;refresh.refreshing=false;LabRecord replacement=new LabRecord();refresh.record=replacement;Lab.one();check(refresh.record==replacement,"old read cannot replace the newly selected video");
-  LabStore.result=null;refresh.refresh();Lab.one();check(refresh.record==null&&refresh.releases==1,"deleted current video stops playing without leaving the queue");
-  check(p.owns(p.video,7,"b"),"current prepared callback may control playback");check(!p.owns(new VideoView(),7,"b")&&!p.owns(p.video,6,"b")&&!p.owns(p.video,7,"a"),"old player, generation and video callbacks are rejected");
-  p.active=false;check(!p.owns(p.video,7,"b"),"background callback cannot restart playback");p.active=true;LabPlayback.owner="two";check(!p.owns(p.video,7,"b"),"another account cannot receive playback");LabPlayback.owner="one";p.host.destroyed=true;check(!p.owns(p.video,7,"b"),"destroyed Activity cannot receive playback");p.host.destroyed=false;p.closed=true;check(!p.owns(p.video,7,"b"),"closed session rejects callbacks");
+  check(LabVideoQueue.filter(records,offline,"favorites","tech","drone").equals(Arrays.asList(a)),"favorite, tag and query intersect");
+  check(LabVideoQueue.filter(records,offline,"offline","","saved").equals(Arrays.asList(b)),"summary search obeys offline filter");
+  check(LabVideoQueue.filter(records,offline,"all","","walks").equals(Arrays.asList(c)),"author search is case insensitive");
  }
 }'''
         with tempfile.TemporaryDirectory() as directory:

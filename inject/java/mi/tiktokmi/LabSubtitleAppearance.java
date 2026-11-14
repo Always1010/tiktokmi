@@ -45,6 +45,18 @@ final class LabSubtitleAppearance {
         if (android.os.Build.VERSION.SDK_INT >= 28) base = Typeface.create(base, weight, false);
         view.setTypeface(base);
     }
+    static void showSettings(Activity activity, Runnable changed) {
+        SharedPreferences prefs = LabConfig.prefs(activity);
+        String[] choices = {"原始分段 · 保留转写分段和时间", "完整句子 · 按标点合并，长停顿处分开"};
+        LabUi.dialog(activity, "字幕设置 · 分句方式")
+            .setSingleChoiceItems(choices, LabSubtitleReading.preferred(activity) ? 1 : 0, (dialog, which) -> {
+                prefs.edit().putString("subtitle_segmentation", which == 1 ? "sentence" : "original").apply();
+                changed.run();
+            })
+            .setNeutralButton("外观设置", (dialog, which) -> show(activity, changed))
+            .setNegativeButton("关闭", null).show();
+    }
+
     static void show(Activity activity, Runnable saved) {
         SharedPreferences prefs = LabConfig.prefs(activity); LabSubtitleAppearance draft = read(prefs);
         LinearLayout shell = LabUi.column(activity); shell.setPadding(LabUi.dp(activity, 18), LabUi.dp(activity, 12), LabUi.dp(activity, 18), 0);
@@ -99,7 +111,7 @@ final class LabSubtitleAppearance {
         range(activity, body, "背景不透明度", "%", 0, 100, draft.opacity, value -> { draft.opacity = value; update.run(); });
         range(activity, body, "最小高度", " dp", 80, 220, draft.minHeight, value -> draft.minHeight = value);
         range(activity, body, "最大高度", " dp", 220, 480, draft.maxHeight, value -> draft.maxHeight = value);
-        body.addView(LabUi.text(activity, "字少保持最小高度，字多向上展开；超过最大区域时按播放进度分屏，也可手动翻页。已有字号和不透明度设置会保留。", 12, LabUi.MUTED));
+        body.addView(LabUi.text(activity, "顶部和文字起点固定，字多向下展开；超过最大高度或下方可用区域时按播放进度分屏，也可手动翻页。", 12, LabUi.MUTED));
         update.run();
         AlertDialog dialog = LabUi.dialog(activity, "字幕显示").setView(shell).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
         dialog.setOnShowListener(d -> {

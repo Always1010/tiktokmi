@@ -9,6 +9,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
+    "mi/tiktokmi/LabNativeLibrary.java": "package mi.tiktokmi;class LabNativeLibrary{static void progress(Object controller,String id){}}",
     "android/content/Context.java": "package android.content;public class Context{}",
     "android/graphics/Rect.java": "package android.graphics;public class Rect{public int left,top,right=400,bottom=800;public int width(){return right-left;}public int height(){return bottom-top;}public int centerX(){return (left+right)/2;}public int centerY(){return (top+bottom)/2;}public boolean contains(int x,int y){return left<=x&&x<right&&top<=y&&y<bottom;}}",
     "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true,visible=true;public int x,y,screenX,screenY,width=400,height=800;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}public boolean getGlobalVisibleRect(android.graphics.Rect r){r.left=Math.max(0,x);r.top=Math.max(0,y);r.right=Math.min(400,x+width);r.bottom=Math.min(800,y+height);return visible&&r.width()>0&&r.height()>0;}public void getWindowVisibleDisplayFrame(android.graphics.Rect r){r.left=root.screenX;r.top=root.screenY;r.right=r.left+400;r.bottom=r.top+800;}public void getLocationOnScreen(int[] at){at[0]=root.screenX+x;at[1]=root.screenY+y;}public int getWidth(){return width;}public int getHeight(){return height;}}""",
@@ -18,6 +19,12 @@ DOUBLES = {
     "android/os/Handler.java": "package android.os;public class Handler{public Handler(Looper looper){}public boolean post(Runnable task){task.run();return true;}}",
     "android/os/SystemClock.java": "package android.os;public class SystemClock{public static long now=1000;public static long uptimeMillis(){return now;}}",
     "android/net/Uri.java": "package android.net;public class Uri{public static String encode(String value){return java.net.URLEncoder.encode(value,java.nio.charset.StandardCharsets.UTF_8);}}",
+    "mi/tiktokmi/LabConfig.java": """package mi.tiktokmi;class LabConfig{
+ static final Prefs values=new Prefs();static Prefs prefs(android.content.Context c){return values;}
+ static boolean autoCaptions(android.content.Context c){return values.visible;}
+ static class Prefs{boolean visible=true;Prefs edit(){return this;}Prefs putBoolean(String key,boolean value){if(!key.equals("auto_captions"))throw new AssertionError(key);visible=value;return this;}void apply(){}}
+}
+""",
     "mi/tiktokmi/Lab.java": "package mi.tiktokmi;class Lab{static boolean active;static final android.os.Handler MAIN=new android.os.Handler(android.os.Looper.getMainLooper());static boolean enabled(){return active;}}",
     "mi/tiktokmi/LabOverlay.java": "package mi.tiktokmi;class LabOverlay{static int changes;static void playbackChanged(){changes++;}}",
     "mi/tiktokmi/Version.java": 'package mi.tiktokmi;class Version{static String TIKTOK="47.2.41";}',
@@ -179,18 +186,24 @@ public class Test {
  }
  static void captionVisibility(){
   LabCaptionState captions=new LabCaptionState();captions.select("123:a");
-  check(captions.wanted("123:a",true),"automatic captions initially follow settings");
-  captions.set("123:a",false);captions.select("123:a");
-  check(!captions.wanted("123:a",true),"closing captions survives foreground overlay recreation on the same video");
-  captions.set("123:a",true);captions.select("123:a");
-  check(captions.wanted("123:a",false),"explicitly showing captions also survives overlay recreation");
-  captions.select("123:b");captions.set("123:a",false);
-  check(captions.wanted("123:b",true),"new selection clears visibility and rejects stale callbacks");
-  captions.select("123:a");check(captions.wanted("123:a",true),"returning to a video uses settings after a genuine selection change");
-  captions.set("123:a",false);captions.clear();captions.select("123:a");
-  check(captions.wanted("123:a",true),"account reset forgets previous caption visibility even if the same video returns");
-  captions.set("123:a",true);captions.select("456:a");
-  check(!captions.wanted("456:a",false),"another account cannot inherit manually shown captions");
+  check(captions.wanted(activity,"123:a"),"existing automatic caption default remains enabled");
+  captions.set(activity,"123:a",false);captions.select("123:b");
+  check(!captions.wanted(activity,"123:b"),"closing captions persists on the next video");
+  captions.select("123:a");check(!captions.wanted(activity,"123:a"),"returning to the video keeps captions closed");
+  captions=new LabCaptionState();captions.select("123:a");
+  check(!captions.wanted(new Activity(),"123:a"),"new state and activity read the saved closed preference");
+  captions.set(activity,"123:a",true);captions.select("123:b");captions.set(activity,"123:a",false);
+  check(captions.wanted(activity,"123:b"),"showing captions persists and stale video callbacks cannot hide them");
+  captions.select("123:a");check(captions.wanted(activity,"123:a"),"returning to the video keeps captions shown");
+  captions.clear();captions.set(activity,"123:a",false);captions.select("456:a");
+  check(captions.wanted(activity,"456:a"),"account reset keeps the app display preference and rejects old callbacks");
+  LabConfig.prefs(activity).edit().putBoolean("auto_captions",false).apply();
+  check(!captions.wanted(activity,"456:a"),"settings changes apply immediately without a temporary override");
+  captions.set(activity,"456:a",true);captions=new LabCaptionState();captions.select("456:a");
+  check(captions.wanted(new Activity(),"456:a"),"new state restores the saved open preference");
+  check(!captions.wanted(activity,"123:a"),"wrong video cannot render captions");
+  captions.clear();captions.set(activity,"",false);captions.select("456:a");
+  check(captions.wanted(activity,"456:a"),"empty selection cannot write the preference");
  }
  public static void main(String[] args){check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper(),"harness starts on the main looper");switch(args[0]){case "observations":observations();break;case "controls":controls();break;case "visibility":visibility();break;case "snapshot":snapshot();break;case "captions":captionVisibility();break;case "missedSelection":missedSelection();break;case "missedSelectionLower":activity.getWindow().getDecorView().screenY=600;missedSelection();break;case "missedSelectionFloating":activity.getWindow().getDecorView().screenX=260;activity.getWindow().getDecorView().screenY=170;missedSelection();break;case "missedSelectionFloatingVertical":activity.getWindow().getDecorView().screenX=70;activity.getWindow().getDecorView().screenY=470;missedSelection();break;case "repeatedVideo":repeatedVideo();break;default:throw new AssertionError();}}
 }'''

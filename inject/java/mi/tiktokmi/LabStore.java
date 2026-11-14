@@ -161,6 +161,40 @@ final class LabStore {
         }
     }
 
+    static String nativePost(Context context, String scope, String id, String host) {
+        synchronized (LOCK) {
+            try {
+                File directory = recordDirectory(context, scope, id, false);
+                if (read(directory, scope, id) == null) return "";
+                File file = child(directory, "native.json");
+                if (!file.isFile()) return "";
+                StringBuilder text = new StringBuilder();
+                try (Reader input = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
+                    char[] buffer = new char[8192];
+                    for (int count; (count = input.read(buffer)) != -1;) text.append(buffer, 0, count);
+                }
+                JSONObject saved = new JSONObject(text.toString());
+                return saved.optInt("schema", 0) == 1 && scope.equals(saved.optString("scope", ""))
+                        && id.equals(saved.optString("id", "")) && host.equals(saved.optString("host", ""))
+                        ? saved.optString("post", "") : "";
+            } catch (Exception ignored) { return ""; }
+        }
+    }
+
+    static boolean saveNativePost(Context context, String scope, String id, String json, long revision, String host) {
+        synchronized (LOCK) {
+            if (revision != coverRevision || json == null || json.isEmpty()) return false;
+            try {
+                File directory = recordDirectory(context, scope, id, false);
+                if (read(directory, scope, id) == null) return false;
+                JSONObject saved = new JSONObject().put("schema", 1).put("host", host)
+                        .put("scope", scope).put("id", id).put("post", json);
+                atomicWrite(child(directory, "native.json"), saved.toString());
+                return true;
+            } catch (Exception ignored) { return false; }
+        }
+    }
+
     static boolean offline(Context context, LabRecord record) {
         synchronized (LOCK) {
             try {

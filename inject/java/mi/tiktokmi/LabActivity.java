@@ -21,12 +21,10 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.VideoView;
 import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +43,7 @@ public final class LabActivity extends Activity {
     private boolean loading, reloadPending;
     private int generation, savedPosition;
     private LinearLayout shell, body, cards, tagsRow, answerBody, messagesBody, subtitlesBody, videoBody;
-    private TextView statusText, subtitleHint, currentCaption, storageText, recordTitle;
+    private TextView statusText, subtitleHint, storageText, recordTitle;
     private TextView summaryHint, recordMeta;
     private String detailTab = "subtitles";
     private boolean descriptionExpanded;
@@ -58,13 +56,10 @@ public final class LabActivity extends Activity {
     private LabApiSettings apiEditor;
     private LabAiSettings aiEditor;
     private LabLibraryView libraryView;
-    private LabLibraryPlayer libraryPlayer;
     private List<LabRecord> visibleRecords = new ArrayList<>();
     private List<LabRecord> warmedRecords;
-    private ArrayList<String> watchIds = new ArrayList<>();
     private String libraryAnchor = "";
-    private int libraryTop, watchPosition;
-    private VideoView player;
+    private int libraryTop;
     private File playerFile;
     private LabRecord record, displayedRecord;
     private List<LabCue> displayedCues = Collections.emptyList();
@@ -79,23 +74,8 @@ public final class LabActivity extends Activity {
         if (!resumed) return;
         if (!scope.equals(LabPlayback.scope())) { resetAccount(); return; }
         if ("library".equals(page)) loadLibrary();
-        else if ("watch".equals(page) && libraryPlayer != null) libraryPlayer.refresh();
         else if ("detail".equals(page) || "ai".equals(page)) { paintStatus(); loadRecord(false); }
     };
-    private final Runnable ticker = new Runnable() {
-        public void run() {
-            if (!resumed || player == null) return;
-            try {
-                long position = player.getCurrentPosition();
-                List<LabCue> displayed = record == null ? Collections.emptyList() : displayCues();
-                int index = LabSubtitleReading.activeIndex(displayed, position, player.isPlaying(), LabConfig.prefs(LabActivity.this).getBoolean("subtitle_hold_gaps", true));
-                String value = index < 0 ? "" : cueText(displayed.get(index));
-                if (currentCaption != null && !value.contentEquals(currentCaption.getText())) currentCaption.setText(value);
-            } catch (RuntimeException ignored) { }
-            Lab.MAIN.postDelayed(this, 250);
-        }
-    };
-
     @Override public void onCreate(Bundle state) {
         setTheme(LabUi.night(this)?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
@@ -113,9 +93,6 @@ public final class LabActivity extends Activity {
             visual = state.getBoolean("lab_visual", false); query = state.getString("lab_query", "");
             filter = state.getString("lab_filter", "all"); tag = state.getString("lab_tag", "");
             libraryAnchor = state.getString("lab_library_anchor", ""); libraryTop = state.getInt("lab_library_top", 0);
-            watchPosition = state.getInt("lab_watch_position", 0);
-            ArrayList<String> restoredIds = state.getStringArrayList("lab_watch_ids");
-            if (restoredIds != null) watchIds = new ArrayList<>(new LabVideoQueue(scope, restoredIds, recordId).ids);
             savedPosition = state.getInt("lab_position", 0); startAfterSeek = state.getBoolean("lab_seek_start", false);
             detailTab = state.getString("lab_detail_tab", "subtitles"); descriptionExpanded = state.getBoolean("lab_description_expanded", false);
             ArrayList<String> pages=state.getStringArrayList("lab_back_pages"),ids=state.getStringArrayList("lab_back_ids");
@@ -131,8 +108,6 @@ public final class LabActivity extends Activity {
     }
     private void acceptIntent(Intent intent) {
         backPages.clear();backIds.clear();
-        if (libraryPlayer != null) { libraryPlayer.close(); libraryPlayer = null; }
-        watchIds.clear(); watchPosition = 0;
         if(!Lab.internalNavigation(intent))intent=null;
         String owner = intent == null ? null : intent.getStringExtra("scope");
         String requested = intent == null ? "library" : safePage(intent.getStringExtra("page"));
@@ -142,29 +117,28 @@ public final class LabActivity extends Activity {
         if (("ai".equals(page) || "detail".equals(page) || "watch".equals(page)) && recordId.isEmpty()) page = "library";
         detailTab = "subtitles"; descriptionExpanded = false; visual = false; autoSummary = "ai".equals(page); waitingForSubtitles=false; savedPosition = 0; startAfterSeek = false;
     }
-    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "api", "api_edit", "models", "prompts", "subtitles", "storage", "ai", "detail", "watch").contains(value) ? value : "library"; }
+    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "api", "api_edit", "models", "prompts", "subtitles", "storage", "ai", "detail").contains(value) ? value : "library"; }
     private static String safeId(String value) { return value == null || value.length() > 512 ? "" : value; }
     @Override protected void onResume() {
         super.onResume(); resumed = true; LabJobs.addListener(listener);
         if (!scope.equals(LabPlayback.scope())) { resetAccount(); return; }
         if ("library".equals(page)) loadLibrary();
         else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false);
-        if (libraryPlayer != null) { libraryPlayer.resume(); libraryPlayer.refresh(); }
-        if (player != null) { player.resume(); Lab.MAIN.removeCallbacks(ticker); Lab.MAIN.post(ticker); }
     }
     @Override protected void onPause() {
         LabSummaryWindow.dismiss(this);
         if ("menu_appearance".equals(page)) LabMenuSettings.savePending(body);
-        if (libraryPlayer != null) { watchPosition = libraryPlayer.position(); libraryPlayer.pause(); }
-        resumed = false; LabJobs.removeListener(listener); Lab.MAIN.removeCallbacks(ticker);
-        if (player != null) { try { savedPosition = player.getCurrentPosition(); player.pause(); player.suspend(); } catch (RuntimeException ignored) { } }
+        resumed = false; LabJobs.removeListener(listener);
         super.onPause();
     }
     @Override protected void onStop() {
         if (apiEditor != null) apiEditor.clearSecret();
         super.onStop();
     }
-    @Override protected void onDestroy() { if (aiEditor != null) aiEditor.dismiss(); if (apiEditor != null) apiEditor.dismiss(); generation++; dismissRecordDialog(); releasePlayer(); if (libraryPlayer != null) libraryPlayer.close(); LabJobs.removeListener(listener); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (aiEditor != null) aiEditor.dismiss(); if (apiEditor != null) apiEditor.dismiss();
+        generation++; dismissRecordDialog(); releasePlayer(); LabJobs.removeListener(listener); super.onDestroy();
+    }
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("lab_scope", scope); out.putString("lab_page", page); out.putString("lab_id", recordId);
         out.putBoolean("lab_visual", visual); out.putString("lab_query", query); out.putInt("lab_position", savedPosition); out.putBoolean("lab_seek_start", startAfterSeek);
@@ -173,8 +147,6 @@ public final class LabActivity extends Activity {
         if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); }
         out.putString("lab_filter", filter); out.putString("lab_tag", tag);
         out.putString("lab_library_anchor", libraryAnchor); out.putInt("lab_library_top", libraryTop);
-        out.putStringArrayList("lab_watch_ids", watchIds);
-        out.putInt("lab_watch_position", libraryPlayer == null ? watchPosition : libraryPlayer.position());
         saveExportState(out);
         super.onSaveInstanceState(out);
     }
@@ -201,10 +173,9 @@ public final class LabActivity extends Activity {
     }
     private void resetAccount() {
         scope = LabPlayback.scope(); query = ""; tag = ""; filter = "all"; records.clear(); offline.clear(); pendingExportScope = ""; pendingExportId = "";
-        libraryView = null; if (libraryPlayer != null) { libraryPlayer.close(); libraryPlayer = null; }
-        warmedRecords = null; visibleRecords.clear(); watchIds.clear(); libraryAnchor=""; libraryTop=0; watchPosition=0;
+        warmedRecords = null; visibleRecords.clear(); libraryAnchor=""; libraryTop=0;
         visual=false; detailTab="subtitles"; descriptionExpanded=false;
-        backPages.clear();backIds.clear();page="library";recordId="";autoSummary=false;waitingForSubtitles=false;savedPosition=0;startAfterSeek=false;build();
+        libraryView = null; backPages.clear();backIds.clear();page="library";recordId="";autoSummary=false;waitingForSubtitles=false;savedPosition=0;startAfterSeek=false;build();
     }
     void accountChanged(){LabSummaryWindow.accountChanged();if(!scope.equals(LabPlayback.scope()))resetAccount();}
     private void navigate(String next, String id, boolean summarize) {
@@ -221,7 +192,6 @@ public final class LabActivity extends Activity {
     private boolean active(int ticket, String owner) { return ticket == generation && owner.equals(scope) && owner.equals(LabPlayback.scope()) && !isFinishing() && !isDestroyed(); }
     private void build() {
         if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); libraryView = null; }
-        if (libraryPlayer != null) { watchPosition = libraryPlayer.position(); libraryPlayer.close(); libraryPlayer = null; }
         if (apiEditor != null) apiEditor.dismiss();
         if (aiEditor != null) aiEditor.dismiss();
         aiEditor = null;
@@ -272,7 +242,6 @@ public final class LabActivity extends Activity {
         else if ("storage".equals(page)) buildStorage();
         else if ("settings".equals(page)) buildSettings();
         else if ("library".equals(page)) buildLibrary();
-        else if ("watch".equals(page)) buildWatch();
         else if ("ai".equals(page)) { buildAi(); loadRecord(true); }
         else { buildDetail(); loadRecord(true); }
     }
@@ -289,7 +258,6 @@ public final class LabActivity extends Activity {
             case "storage": return "存储管理";
             case "ai": return "AI 解读与追问";
             case "detail": return "视频资料";
-            case "watch": return "视频回看";
             default: return "我的资料库";
         }
     }
@@ -400,20 +368,12 @@ public final class LabActivity extends Activity {
             cards.addView(empty);
         }
     }
-    private void openWatch(LabRecord selected) {
+    private void openWatch(LabRecord selected) { openNative(selected, 0); }
+    private void openNative(LabRecord selected, long position) {
         if (!owns(selected)) return;
-        watchIds = new ArrayList<>(); for (LabRecord item : visibleRecords) watchIds.add(item.id);
-        watchPosition = 0; navigate("watch", selected.id, false);
-    }
-    private void buildWatch() {
-        if (!watchIds.contains(recordId)) { watchIds.clear(); if (!recordId.isEmpty()) watchIds.add(recordId); }
-        libraryPlayer = new LabLibraryPlayer(this, scope, watchIds, recordId, watchPosition, new LabLibraryPlayer.Actions() {
-            public void selected(String id) { recordId = id; watchPosition = 0; }
-            public void detail(LabRecord item) { if (owns(item)) navigate("detail", item.id, false); }
-            public void original(LabRecord item) { LabActivity.this.original(item); }
-            public void favorite(LabRecord item) { LabActivity.this.favorite(item); }
-        });
-        body.addView(libraryPlayer, new LinearLayout.LayoutParams(-1, -1)); if (resumed) libraryPlayer.resume();
+        if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); }
+        List<LabRecord> queue = "library".equals(page) ? visibleRecords : Collections.singletonList(selected);
+        LabNativeLibrary.open(this, queue, selected.id, position);
     }
     private void favorite(LabRecord selected) { edit(selected, r -> r.favorite = !r.favorite, "已更新收藏"); }
     private boolean owns(LabRecord selected) {
@@ -422,6 +382,7 @@ public final class LabActivity extends Activity {
     private void dismissRecordDialog() { if(recordDialog!=null){recordDialog.dismiss();recordDialog=null;} }
     private void showRecordDialog(android.app.AlertDialog.Builder builder) { dismissRecordDialog();recordDialog=builder.create();recordDialog.show(); }
     private void download(LabRecord selected) { if(owns(selected)){LabJobs.download(this,selected.copy());paintStatus();} }
+    private void reload() { if ("library".equals(page)) loadLibrary(); else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false); }
     private void edit(LabRecord selected, LabStore.Editor editor, String success) {
         if(!owns(selected))return;
         final LabRecord snapshot = selected.copy(); final Context app = getApplicationContext();
@@ -432,7 +393,6 @@ public final class LabActivity extends Activity {
         } catch (Exception e) { Lab.MAIN.post(() -> { if (owns(snapshot)) LabUi.notice(this, "无法保存修改，请检查存储空间"); }); }
         })) LabUi.notice(this, "后台任务较多，请稍后重试");
     }
-    private void reload() { if ("library".equals(page)) loadLibrary(); else if ("watch".equals(page) && libraryPlayer != null) libraryPlayer.refresh(); else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false); }
 
     private void buildDetail() {
         LinearLayout content = scrollColumn(body, false);
@@ -728,44 +688,24 @@ public final class LabActivity extends Activity {
     }
     private String cueText(LabCue cue) { return cue.translation.isEmpty() ? cue.text : cue.text.isEmpty() ? cue.translation : cue.translation + "\n" + cue.text; }
     private void renderVideo(File file) {
-        releasePlayer(); videoBody.removeAllViews(); playerFile = file;
-        if (file == null) {
-            videoBody.addView(label("视频未离线 · 可在更多中保存或打开原视频"));
-            if (startAfterSeek) { startAfterSeek = false; LabUi.notice(this, "请先保存离线视频，或在 TikTok 中打开同一视频，再点击时间跳转"); }
-            return;
+        videoBody.removeAllViews(); playerFile = file;
+        videoBody.addView(LabUi.item(this, "play", "播放视频", file == null ? "在 TikTok 中播放" : "已离线 · 在 TikTok 中播放本地视频", false,
+                () -> { if (record != null) openWatch(record); }));
+        if (startAfterSeek && record != null) {
+            startAfterSeek = false; LabRecord selected = record.copy(); long position = savedPosition;
+            Lab.MAIN.post(() -> { if (owns(selected)) openNative(selected, position); });
         }
-        FrameLayout frame = new FrameLayout(this); frame.setBackgroundColor(0xFF111111); videoBody.addView(frame, new LinearLayout.LayoutParams(-1, dp(245)));
-        player = new VideoView(this); FrameLayout.LayoutParams videoLp = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER); frame.addView(player, videoLp);
-        MediaController controller = new MediaController(this); controller.setAnchorView(player); player.setMediaController(controller);
-        player.setOnPreparedListener(media -> { media.setLooping(false); if (savedPosition > 0) player.seekTo(savedPosition); if (startAfterSeek) { startAfterSeek = false; player.start(); } if (resumed) { Lab.MAIN.removeCallbacks(ticker); Lab.MAIN.post(ticker); } });
-        player.setOnErrorListener((media, what, extra) -> { LabUi.notice(this, "本地视频暂时无法播放，可打开原视频或重新下载"); return true; }); player.setVideoPath(file.getPath());
-        currentCaption = LabUi.text(this, "", 15, LabUi.INK); currentCaption.setGravity(Gravity.CENTER); currentCaption.setPadding(dp(8), dp(10), dp(8), dp(10)); videoBody.addView(currentCaption);
-        videoBody.addView(label("点击播放；点字幕时间可跳转。")); if (resumed) Lab.MAIN.post(ticker);
     }
-    private void releasePlayer() {
-        Lab.MAIN.removeCallbacks(ticker); if (player != null) { try { player.stopPlayback(); } catch (RuntimeException ignored) { } player.setOnPreparedListener(null); player.setOnErrorListener(null); }
-        player = null; currentCaption = null; playerFile = null;
-    }
+    private void releasePlayer() { playerFile = null; }
     void seekSummary(String owner, String id, long position) {
         if (!owner.equals(scope) || !owner.equals(LabPlayback.scope()) || isFinishing() || isDestroyed()) return;
-        if (record == null && "library".equals(page) && !id.isEmpty()) {
-            if (LabPlayback.seek(id, position)) { Lab.openTikTok(this); return; }
-            navigate("detail", id, false); savedPosition = (int)Math.max(0, Math.min(Integer.MAX_VALUE, position)); startAfterSeek = true;
-            return;
-        }
-        if (record == null || !id.equals(record.id) || !id.equals(recordId)) return;
-        seek(position);
+        if (record != null && id.equals(record.id) && id.equals(recordId)) { seek(position); return; }
+        if ("library".equals(page)) for (LabRecord item : visibleRecords) if (id.equals(item.id)) { openNative(item, position); return; }
     }
     private void seek(long position) {
         if (record == null || !record.scope.equals(LabPlayback.scope())) return;
-        if (player != null) {
-            long end = record.durationMs > 0 ? record.durationMs - 1 : Integer.MAX_VALUE;
-            savedPosition = (int)Math.max(0, Math.min(Math.min(Integer.MAX_VALUE, end), position));
-            player.seekTo(savedPosition); player.start(); return;
-        }
-        if (LabPlayback.seek(record.id, position)) { Lab.openTikTok(this); return; }
-        if (!"detail".equals(page)) { navigate("detail", record.id, false); savedPosition = (int)Math.min(Integer.MAX_VALUE, Math.max(0, position)); startAfterSeek = true; }
-        else LabUi.notice(this, "请先保存离线视频，或在 TikTok 中打开同一视频");
+        if (LabNativeLibrary.returnTo(this, record.id, position)) return;
+        openNative(record, position);
     }
 
     private void more(LabRecord selected) {
@@ -890,10 +830,8 @@ public final class LabActivity extends Activity {
                 prefs.edit().putInt("subtitle_mode",(selected[0]?1:0)|(selected[1]?2:0)).apply();Lab.refresh(this);dialog.dismiss();
             }));dialog.show();
         }));
-        content.addView(LabUi.item(this, "captions", "分句方式", LabSubtitleReading.preferred(this) ? "优先完整句" : "原始分段", false, () -> {
-            String[] choices = {"原始分段", "优先完整句"};
-            LabUi.dialog(this, "分句方式").setSingleChoiceItems(choices, LabSubtitleReading.preferred(this) ? 1 : 0, (d, which) -> { prefs.edit().putString("subtitle_segmentation", which == 1 ? "sentence" : "original").apply(); Lab.refresh(this); d.dismiss(); build(); }).setNegativeButton("取消", null).show();
-        }));
+        content.addView(LabUi.item(this, "captions", "分句方式", LabSubtitleReading.preferred(this) ? "完整句子" : "原始分段", false,
+            () -> LabSubtitleAppearance.showSettings(this, () -> { Lab.refresh(this); build(); })));
         content.addView(toggle("结合上下文整句翻译", prefs.getBoolean("sentence_translation", true), checked -> prefs.edit().putBoolean("sentence_translation", checked).apply()));
         content.addView(label("整句翻译仅影响之后新建或未完成的字幕任务，会保留原始分段，分句不同时可能增加 API 用量。已保存字幕保持原样；可在视频资料的更多操作中重新按整句翻译。"));
         LabSubtitleAppearance appearance = LabSubtitleAppearance.read(prefs);

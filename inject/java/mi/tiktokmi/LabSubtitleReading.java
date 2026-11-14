@@ -9,6 +9,7 @@ import java.util.Locale;
 
 /** A reading projection; archived provider segments and their timestamps remain unchanged. */
 final class LabSubtitleReading {
+    private static final long SENTENCE_GAP_MS = 1500;
     private static final String ENDINGS = ".!?。！？", CLOSERS = "\"'”’）)]】」』";
     private static final String ABBREVIATIONS = "|mr|mrs|ms|dr|prof|sr|jr|vs|etc|e.g|i.e|";
 
@@ -99,6 +100,10 @@ final class LabSubtitleReading {
         for (LabCue cue : cues) if (cue != null && !clean(cue.text).trim().isEmpty()) active.add(cue);
         for (int i = 0; i < active.size(); i++) {
             LabCue cue = active.get(i);
+            if (!group.isEmpty() && cue.startMs - group.get(group.size() - 1).endMs >= SENTENCE_GAP_MS) {
+                append(result, group, translations, cue.startMs);
+                group.clear();
+            }
             group.add(cue);
             // Sharing a group keeps translated continuations intact. Source punctuation
             // still determines every resulting source sentence and translation request.

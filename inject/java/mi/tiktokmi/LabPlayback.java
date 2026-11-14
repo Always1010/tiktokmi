@@ -64,6 +64,7 @@ public final class LabPlayback {
         if(selected.get()!=null&&(selectedCell==null||selectedCell.isShown()&&selectedCell.isAttachedToWindow())
                 &&!eventId.equals(NativeRead.aid(selected.get())))return;
         id=eventId; selected=new WeakReference<>(post); controller=new WeakReference<>(owner); playing=true;lastEvent=now;
+        LabNativeLibrary.progress(owner, eventId);
         LabOverlay.playbackChanged();
     }
     private static void recoverSelection(Object owner,Object post,String eventId) {

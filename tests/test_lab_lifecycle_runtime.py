@@ -8,6 +8,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
+    "mi/tiktokmi/LabNativeLibrary.java": "package mi.tiktokmi;class LabNativeLibrary{static void accountChanged(){}static void resumed(android.app.Activity a){}static void capture(android.content.Context c,LabRecord r,Object post,long revision){}}",
+    "mi/tiktokmi/VideoActions.java": "package mi.tiktokmi;class VideoActions{static Object downloadPost(android.app.Activity a){return null;}}",
     "mi/tiktokmi/LabCovers.java": "package mi.tiktokmi;class LabCovers{static void prefetch(android.content.Context c,LabRecord r){}}",
     "android/content/Context.java": "package android.content;public class Context{public Context getApplicationContext(){return this;}}",
     "android/content/Intent.java": "package android.content;public class Intent{public static final int FLAG_ACTIVITY_NEW_TASK=1,FLAG_ACTIVITY_REORDER_TO_FRONT=2;final java.util.Map<String,String> extras=new java.util.HashMap<>();public Intent(){}public Intent(Context c,Class<?> type){}public Intent putExtra(String key,String value){extras.put(key,value);return this;}public String getStringExtra(String key){return extras.get(key);}public Intent setClassName(String pkg,String name){return this;}public Intent addFlags(int flags){return this;}}",
@@ -21,7 +23,7 @@ DOUBLES = {
     "mi/tiktokmi/LabOverlay.java": "package mi.tiktokmi;class LabOverlay{static void attach(android.app.Activity a){}static void detach(android.app.Activity a){}static void accountChanged(){}}",
     "mi/tiktokmi/LabPlayback.java": "package mi.tiktokmi;class LabPlayback{static String owner=\"one\";static LabRecord next;static String scope(){return owner;}static LabRecord snapshot(){return next;}static void clear(){}static void seed(android.app.Activity a){}}",
     "mi/tiktokmi/LabRecord.java": "package mi.tiktokmi;class LabRecord{String scope,id;LabRecord(String owner){scope=owner;id=\"video\";}}",
-    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int writes;static LabRecord remember(android.content.Context c,LabRecord r){writes++;return r;}}",
+    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int writes;static long coverRevision(){return 0;}static LabRecord remember(android.content.Context c,LabRecord r){writes++;return r;}}",
     "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static boolean anyBusy(){return false;}}",
     "mi/tiktokmi/LabConfig.java": """package mi.tiktokmi;class LabConfig{
         static boolean configured=true,consent;static boolean enabled(android.content.Context c){return false;}

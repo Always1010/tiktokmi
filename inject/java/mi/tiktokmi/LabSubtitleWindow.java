@@ -36,7 +36,7 @@ final class LabSubtitleWindow {
     private LabSubtitleAppearance appearance;
     private String fullChinese = "", fullOriginal = "", pageKey = "", cueKey = "";
     private List<String[]> pages = Collections.emptyList();
-    private int page, timelinePage = -1, bottom;
+    private int page, timelinePage = -1;
     private long cueStart, cueEnd;
     private TextView chinese, original, hint, clock, chineseToggle, originalToggle;
     private ImageButton playback;
@@ -79,7 +79,6 @@ final class LabSubtitleWindow {
         if (card == null) create();
         if (card.getParent() == null) {
             host.addView(card, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
-            layout();
         }
         style();
         showCue();
@@ -110,18 +109,21 @@ final class LabSubtitleWindow {
         if (Build.VERSION.SDK_INT >= 29) card.setForceDarkAllowed(false);
         panel = LabUi.column(activity); card.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout header = LabUi.row(activity); header.setPadding(dp(5), 0, dp(5), 0);
+        View.OnTouchListener drag = gesture(false); header.setOnTouchListener(drag);
         ImageButton grip = icon("grip", "拖动字幕窗", () -> { }); grip.setPadding(dp(5), dp(8), dp(5), dp(8));
-        header.addView(grip, new LinearLayout.LayoutParams(dp(24), dp(32))); grip.setOnTouchListener(gesture(false));
+        header.addView(grip, new LinearLayout.LayoutParams(dp(24), dp(32))); grip.setOnTouchListener(drag);
         chineseToggle = language("中", "显示或隐藏中文字幕", 1); originalToggle = language("原", "显示或隐藏原文字幕", 2);
-        header.addView(chineseToggle); header.addView(originalToggle); header.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
+        header.addView(chineseToggle); header.addView(originalToggle);
+        View space = new View(activity); space.setOnTouchListener(drag); space.setContentDescription("拖动字幕窗");
+        header.addView(space, new LinearLayout.LayoutParams(0, -1, 1));
         playback = icon("play", "播放视频", () -> { if (record == null || !LabPlayback.toggle(record.id)) LabUi.notice(activity, "当前播放器暂不支持播放控制，请使用视频原有控件"); });
         playImage = playback.getDrawable(); pauseImage = icon("pause", "暂停视频", () -> { }).getDrawable();
-        header.addView(playback); header.addView(icon("tune", "字幕显示设置", this::settings));
+        header.addView(playback); header.addView(icon("tune", "字幕设置", this::settings));
         header.addView(icon("more", "更多字幕操作", () -> LabUi.dialog(activity, "字幕")
             .setMessage(hint.getText() + "\n" + clock.getText()).setPositiveButton("完整字幕资料", (d, which) -> { if (record != null) Lab.open(activity, "detail", record); }).setNegativeButton("关闭", null).show()));
         header.addView(icon("close", "关闭当前视频的字幕窗", () -> { dismissedKey = sourceKey; hide(); dismissed.run(); }));
         panel.addView(header, new LinearLayout.LayoutParams(-1, dp(36)));
-        body = LabUi.column(activity); body.setGravity(Gravity.CENTER_VERTICAL); body.setPadding(dp(16), dp(3), dp(16), dp(25));
+        body = LabUi.column(activity); body.setGravity(Gravity.TOP); body.setPadding(dp(16), dp(3), dp(16), dp(25));
         chinese = LabUi.textExact(activity, "", 20, -1); original = LabUi.textExact(activity, "", 18, -1); original.setPadding(0, dp(9), 0, 0);
         chinese.setTextIsSelectable(true); original.setTextIsSelectable(true); body.addView(chinese); body.addView(original);
         panel.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -215,7 +217,7 @@ final class LabSubtitleWindow {
         fullChinese = translated; fullOriginal = source; text(hint, state);
     }
 
-    private void settings() { LabSubtitleAppearance.show(activity, () -> { style(); showCue(); layout(); Lab.refresh(activity); }); }
+    private void settings() { LabSubtitleAppearance.showSettings(activity, () -> { style(); showCue(); layout(); Lab.refresh(activity); }); }
 
     private int textHeight(TextView view, String value, int available) {
         if (value.isEmpty()) return 0;
@@ -228,13 +230,13 @@ final class LabSubtitleWindow {
     private View.OnTouchListener gesture(boolean resize) {
         return new View.OnTouchListener() {
             float downX, downY;
-            int oldLeft, oldTop, oldWidth, oldHeight;
+            int oldLeft, oldTop, oldWidth;
             boolean moved;
             final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
             @Override public boolean onTouch(View view, MotionEvent event) {
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     downX = event.getRawX(); downY = event.getRawY();
-                    oldLeft = left; oldTop = top; oldWidth = width; oldHeight = height; moved = false;
+                    oldLeft = left; oldTop = top; oldWidth = width; moved = false;
                     host.requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
@@ -243,7 +245,7 @@ final class LabSubtitleWindow {
                     if (!moved && Math.abs(dx) < slop && Math.abs(dy) < slop) return true;
                     moved = true;
                     if (resize) { width = oldWidth + dx; }
-                    else { left = oldLeft + dx; bottom = host.getHeight() - oldTop - oldHeight - dy; }
+                    else { left = oldLeft + dx; top = oldTop + dy; }
                     layout();
                     return true;
                 }
@@ -262,10 +264,11 @@ final class LabSubtitleWindow {
         int hostWidth = host.getWidth(), hostHeight = host.getHeight();
         if (hostWidth <= 0 || hostHeight <= 0 || card == null) return;
         safeBounds(hostWidth, hostHeight);
-        if (!geometryLoaded) {
+        boolean loadingGeometry = !geometryLoaded;
+        if (loadingGeometry) {
             width = Math.round(normal("subtitle_w", Math.min(.92f, dp(420) / (float) hostWidth)) * hostWidth);
             left = Math.round(normal("subtitle_x", .04f) * hostWidth);
-            bottom = Math.round(normal("subtitle_bottom", preferences.contains("subtitle_y") ? Math.max(0, 1 - normal("subtitle_y", .55f) - normal("subtitle_h", Math.min(.4f, dp(238) / (float) hostHeight))) : .28f) * hostHeight);
+            top = Math.round(normal("subtitle_top", normal("subtitle_y", .42f)) * hostHeight);
             geometryLoaded = true;
         }
         int availableWidth = Math.max(1, bounds.width()), availableHeight = Math.max(1, bounds.height());
@@ -274,6 +277,14 @@ final class LabSubtitleWindow {
         int maxHeight = Math.min(dp(appearance.maxHeight), availableHeight), textWidth = Math.max(1, width - dp(32));
         int minimumLine = pairHeight((languageMode & 1) == 0 ? "" : "字", (languageMode & 2) == 0 ? "" : "M", textWidth);
         maxHeight = Math.min(availableHeight, Math.max(maxHeight, minimumLine + dp(98)));
+        if (loadingGeometry && !preferences.contains("subtitle_top") && !preferences.contains("subtitle_y") && preferences.contains("subtitle_bottom")) {
+            int naturalHeight = clamp(pairHeight((languageMode & 1) == 0 ? "" : fullChinese,
+                (languageMode & 2) == 0 ? "" : fullOriginal, textWidth) + dp(66), Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
+            top = hostHeight - Math.round(normal("subtitle_bottom", .28f) * hostHeight) - naturalHeight;
+        }
+        // Reserve readable controls and one bilingual line, independent of the current cue's length.
+        top = clamp(top, bounds.top, bounds.bottom - Math.min(availableHeight, minimumLine + dp(98)));
+        maxHeight = Math.min(maxHeight, bounds.bottom - top);
         final int capacity = Math.max(1, maxHeight - dp(98));
         String key = fullChinese.length() + ":" + fullChinese + fullOriginal + ":" + textWidth + ":" + maxHeight + ":" + styleKey;
         if (!key.equals(pageKey)) {
@@ -290,13 +301,13 @@ final class LabSubtitleWindow {
         pager.setVisibility(pages.size() > 1 ? View.VISIBLE : View.GONE); previous.setEnabled(page > 0); nextPage.setEnabled(page + 1 < pages.size()); text(pageLabel, (page + 1) + " / " + pages.size());
         height = clamp(pairHeight(pair[0], pair[1], textWidth) + dp(pages.size() > 1 ? 98 : 66), Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
         left = clamp(left, bounds.left, bounds.right - width);
-        bottom = clamp(bottom, hostHeight - bounds.bottom, hostHeight - bounds.top - height); top = hostHeight - bottom - height;
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) card.getLayoutParams();
         if (params.width != width || params.height != height || params.leftMargin != left || params.topMargin != top) {
             params.width = width; params.height = height; params.leftMargin = left; params.topMargin = top;
             params.gravity = Gravity.TOP | Gravity.LEFT;
             card.setLayoutParams(params);
         }
+        if (loadingGeometry) saveGeometry();
     }
 
     private void safeBounds(int width, int height) {
@@ -340,7 +351,7 @@ final class LabSubtitleWindow {
         preferences.edit().putFloat("subtitle_x", left / (float) host.getWidth())
             .putFloat("subtitle_y", top / (float) host.getHeight())
             .putFloat("subtitle_w", width / (float) host.getWidth())
-            .putFloat("subtitle_bottom", bottom / (float) host.getHeight()).apply();
+            .putFloat("subtitle_top", top / (float) host.getHeight()).apply();
     }
 
     private static void text(TextView view, String value) {

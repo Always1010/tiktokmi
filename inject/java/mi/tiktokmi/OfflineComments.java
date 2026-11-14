@@ -101,6 +101,7 @@ public final class OfflineComments {
  private static boolean hasNativeArchive(String aid){
   if(aid==null||!aid.matches("[0-9]{1,24}")||Margy.context()==null)return false;
   Object component=active.get();if(component==null)return false;
+  if(LabNativeLibrary.owns(Watch.here()))return false;
   Object pager=NativeRead.get(component,"Bc");
   return aid.equals(NativeRead.aid(NativeRead.get(pager,"LJII")))&&archive(account(),aid).isFile();
  }

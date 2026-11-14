@@ -154,7 +154,7 @@ public class Dialog{
     "mi/tiktokmi/LabConfig.java": """package mi.tiktokmi;
 class LabConfig{
  static final Prefs values=new Prefs();static Prefs prefs(android.content.Context c){return values;}
- static boolean autoCaptions(android.content.Context c){return false;}
+ static boolean autoCaptions(android.content.Context c){return values.getBoolean("auto_captions",true);}
  static class Prefs{final java.util.Map<String,Object> data=new java.util.HashMap<>();
   boolean getBoolean(String key,boolean fallback){Object v=data.get(key);return v instanceof Boolean?(Boolean)v:fallback;}
   float getFloat(String key,float fallback){Object v=data.get(key);return v instanceof Float?(Float)v:fallback;}
@@ -180,12 +180,11 @@ class LabUi{static final int DARK=0,INK=0xFF111111;static int dp(android.content
 """,
     "mi/tiktokmi/LabPlayback.java": """package mi.tiktokmi;
 class LabPlayback{static boolean showing;static boolean visible(android.app.Activity a){return showing;}
- static String owner="account";static String id(){return "video";}static String scope(){return owner;}static LabRecord snapshot(){return null;}
+ static String owner="account",selected="video";static String id(){return selected;}static String scope(){return owner;}static LabRecord snapshot(){return null;}
  static long position(){return 0;}static long duration(){return 0;}static boolean playing(){return false;}}
 """,
-    "mi/tiktokmi/LabCaptionState.java": "package mi.tiktokmi;class LabCaptionState{void set(String key,boolean value){}void select(String key){}void clear(){}boolean wanted(String key,boolean fallback){return false;}}",
-    "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){}void hide(){}void restore(){}boolean isVisible(){return false;}void render(LabRecord r,long p,long d,boolean playing){}}",
-    "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="account",id="video",summary="",visualSummary="";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return false;}boolean bilingualComplete(){return false;}}',
+    "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{boolean visible;final Runnable close;LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){this.close=close;}void hide(){visible=false;}void restore(){}boolean isVisible(){return visible;}void render(LabRecord r,long p,long d,boolean playing){visible=true;}}",
+    "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{static boolean captions;String scope=LabPlayback.owner,id=LabPlayback.id(),summary="",visualSummary="";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return captions;}boolean bilingualComplete(){return captions;}}',
     "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean anyBusy(String scope){return false;}static boolean busy(LabRecord r){return false;}static void download(android.app.Activity a,LabRecord r){}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){}}",
     "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static boolean offline(android.content.Context c,LabRecord r){return false;}static int reads,updates;static LabRecord get(android.content.Context c,String scope,String id){reads++;return new LabRecord();}static LabRecord remember(android.content.Context c,LabRecord r){return r;}static LabRecord update(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){updates++;LabRecord record=new LabRecord();action.accept(record);return record;}}",
     "mi/tiktokmi/LabBubbleView.java": "package mi.tiktokmi;class LabBubbleView extends android.widget.ImageButton{LabBubbleView(android.content.Context c,Runnable action){super(c);setOnClickListener(v->action.run());}void appearance(int size,int opacity){}void working(boolean working){}void stop(){}}",
@@ -225,7 +224,30 @@ public class Test{
  static void seed(float x,float y,boolean normalized){LabConfig.values.putFloat("bubble_x",x).putFloat("bubble_y",y).putBoolean("bubble_position_v2",normalized);}
  public static void main(String[] args)throws Exception{
   String scenario=args[0];
-  if(scenario.equals("accountActions")){
+  if(scenario.equals("captions")){
+   LabRecord.captions=true;create(false,false,false);
+   Object overlay=field(LabOverlay.class,"current");
+   LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
+   check(window.isVisible(),"saved captions initially use the existing enabled default");
+   window.hide();window.close.run();
+   check(!LabConfig.values.getBoolean("auto_captions",true),"window close saves the display preference");
+   LabPlayback.selected="next";show();
+   check(!window.isVisible(),"next video's saved captions stay hidden");
+   LabPlayback.selected="video";show();check(!window.isVisible(),"swiping back keeps captions hidden");
+   recreate(false,false);overlay=field(LabOverlay.class,"current");window=(LabSubtitleWindow)field(overlay,"subtitles");
+   check(!window.isVisible(),"activity recreation keeps captions hidden");
+   java.lang.reflect.Method captions=LabOverlay.class.getDeclaredMethod("captions");captions.setAccessible(true);captions.invoke(overlay);
+   check(window.isVisible()&&LabConfig.values.getBoolean("auto_captions",false),"menu show displays captions and saves enabled preference");
+   LabPlayback.selected="next";show();check(window.isVisible(),"next video's captions stay shown");
+   LabPlayback.selected="video";show();check(window.isVisible(),"swiping back keeps captions shown");
+   recreate(false,false);overlay=field(LabOverlay.class,"current");window=(LabSubtitleWindow)field(overlay,"subtitles");
+   check(window.isVisible(),"activity recreation keeps captions shown");
+   captions.invoke(overlay);check(!window.isVisible()&&!LabConfig.values.getBoolean("auto_captions",true),"menu hide persists the disabled preference");
+   LabPlayback.selected="next";show();check(!window.isVisible(),"menu hide also survives a video change");
+   LabConfig.values.putBoolean("auto_captions",true);show();check(window.isVisible(),"settings immediately controls caption visibility");
+   LabPlayback.showing=false;LabOverlay.playbackChanged();check(!window.isVisible(),"leaving playback temporarily hides captions");
+   show();check(window.isVisible(),"temporary playback hide does not change the saved preference");
+  }else if(scenario.equals("accountActions")){
    create(false,false,false);Object overlay=field(LabOverlay.class,"current");
    java.lang.reflect.Method favorite=LabOverlay.class.getDeclaredMethod("favorite");favorite.setAccessible(true);
    Lab.delayed=true;favorite.invoke(overlay);check(Lab.tasks.size()==1,"favorite write waits in the I/O queue");
@@ -284,6 +306,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_visible_layout_drag_and_position_restore(self):
         sources = dict(DOUBLES)
+        sources["mi/tiktokmi/LabCaptionState.java"] = (ROOT / "inject/java/mi/tiktokmi/LabCaptionState.java").read_text()
         sources["mi/tiktokmi/LabOverlay.java"] = (ROOT / "inject/java/mi/tiktokmi/LabOverlay.java").read_text()
         sources["mi/tiktokmi/Test.java"] = HARNESS
         # Build artifacts and diagnostic paths stay in the repository's local area.
@@ -300,7 +323,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions"):
+            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
