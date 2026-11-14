@@ -28,8 +28,15 @@ class CrashFixHookTests(unittest.TestCase):
             native = os.path.join(room, "X", "1AV8.smali")
             os.makedirs(os.path.dirname(native))
             with open(native, "w", encoding="utf-8") as handle:
-                handle.write(".class public LX/1AV8;\n.super Landroidx/activity/ComponentActivity;\n" + original[original.index(".method public onBackPressed"):])
+                handle.write(".class public LX/1AV8;\n.super Landroidx/activity/ComponentActivity;\n" + original[original.index(".method public onBackPressed"):] +
+                             "".join(".method public onKey%s(ILandroid/view/KeyEvent;)Z\n    .registers 4\n"
+                                     "    invoke-direct {p0}, LX/1AV8;->getRootDelegate()LX/1AV9;\n"
+                                     "    move-result-object v0\n    const/4 v0, 0x0\n    return v0\n.end method\n" % name for name in ("Down", "Up")))
             self.assertEqual(dexpatch.rewrite_starts(room)["native laboratory back"], 2)
+            with open(native, encoding="utf-8") as handle:
+                keys = handle.read()
+            self.assertEqual(keys.count(dexpatch.LAB_KEY_ROUTE), 2)
+            self.assertIn("if-eqz v0, :mi_lab_native_back\n    return v0\n", keys)
             with open(path, encoding="utf-8") as handle:
                 patched = handle.read()
             self.assertIn("invoke-static {p0}, " + dexpatch.LAB_BACK_ROUTE, patched)
@@ -39,6 +46,7 @@ class CrashFixHookTests(unittest.TestCase):
             with open(path, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), patched)
             self.assertIn(dexpatch.LAB_BACK_ROUTE, dexpatch.rewrite_targets())
+            self.assertIn(dexpatch.LAB_KEY_ROUTE, dexpatch.rewrite_targets())
 
     def test_every_start_is_shown_to_the_mod(self):
         with tempfile.TemporaryDirectory() as room:

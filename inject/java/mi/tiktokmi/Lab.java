@@ -52,52 +52,78 @@ final class Lab {
     }
     interface Loaded { void accept(LabRecord record); }
     static void current(Activity a, Loaded ready) {
+        current(a, ready, () -> {});
+    }
+    static void current(Activity a, Loaded ready, Runnable failed) {
         LabRecord snapshot = LabPlayback.snapshot();
-        if (snapshot == null) { LabUi.notice(a, "当前没有可处理的视频"); return; }
+        if (snapshot == null) { LabUi.notice(a, "当前没有可处理的视频"); failed.run(); return; }
         WeakReference<Activity> weak = new WeakReference<>(a);
         Context app=a.getApplicationContext();
         final Object nativePost = VideoActions.downloadPost(a);
         final long nativeRevision = LabStore.coverRevision();
         if (!enqueue(() -> {
             try {
-                if (!snapshot.scope.equals(LabPlayback.scope())) return;
+                if (!snapshot.scope.equals(LabPlayback.scope())) { MAIN.post(failed); return; }
                 LabRecord record = LabStore.remember(app, snapshot);
                 LabNativeLibrary.capture(app, record, nativePost, nativeRevision);
                 LabCovers.prefetch(app, record);
-                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); });
+                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); else failed.run(); });
             } catch (Exception error) {
-                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&snapshot.scope.equals(LabPlayback.scope()))LabUi.notice(owner,"无法保存资料，请检查存储空间"); });
+                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&snapshot.scope.equals(LabPlayback.scope()))LabUi.notice(owner,"无法保存资料，请检查存储空间"); failed.run(); });
             }
-        })) LabUi.notice(a, "后台任务较多，请稍后重试");
+        })) { LabUi.notice(a, "后台任务较多，请稍后重试"); failed.run(); }
     }
-    static void open(Activity a, String page, LabRecord record) {
-        Intent intent = new Intent(a, LabActivity.class).putExtra("page", page).putExtra("mi_lab_navigation",NAVIGATION_TOKEN);
-        if (record != null) intent.putExtra("scope", record.scope).putExtra("video_id", record.id);
-        if (LabPlayback.visible(a) || LabPanels.shown(a)) {
-            if (!LabPanels.open(a, intent)) LabUi.notice(a, "暂时无法打开，请返回视频后重试");
-            return;
+    static void open(Activity a, String page, LabRecord record) { tryOpen(a,page,record); }
+    static boolean tryOpen(Activity a, String page, LabRecord record) {
+        if(a==null||a.isFinishing()||a.isDestroyed())return false;
+        try {
+            Intent intent = new Intent(a, LabActivity.class).putExtra("page", page).putExtra("mi_lab_navigation",NAVIGATION_TOKEN);
+            if (record != null) intent.putExtra("scope", record.scope).putExtra("video_id", record.id);
+            if (LabPlayback.visible(a) || LabPanels.shown(a)) {
+                boolean opened = LabPanels.open(a, intent);
+                if (!opened) LabUi.notice(a, "暂时无法打开，请返回视频后重试");
+                return opened;
+            }
+            LabSummaryWindow.rememberForReturn(a);
+            a.startActivity(intent);
+            return true;
+        } catch(RuntimeException unavailable) {
+            LabUi.notice(a,"暂时无法打开，请返回视频后重试");
+            return false;
         }
-        LabSummaryWindow.rememberForReturn(a);
-        a.startActivity(intent);
     }
     static boolean internalNavigation(Intent intent){return intent!=null&&NAVIGATION_TOKEN.equals(intent.getStringExtra("mi_lab_navigation"));}
+    interface Guard { boolean active(); }
     static void confirmAi(Activity a, LabRecord record, Runnable action) {
-        if (record == null || !record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed()) return;
+        confirmAi(a, record, action, () -> true, () -> {}, () -> {});
+    }
+    static void confirmAi(Activity a, LabRecord record, Runnable action,
+            Guard active, Runnable beforePrompt, Runnable finished) {
+        if (record == null || !record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed() || !active.active()) { finished.run(); return; }
         boolean configured;
         try { configured=!LabConfig.key(a).isEmpty()&&!LabConfig.model(a).isEmpty(); }
         catch(RuntimeException unavailable){ configured=false; }
-        if (!configured) {
-            LabUi.dialog(a,"配置 API").setMessage("请先在 API 管理中添加并选用一个配置，字幕和总结可以共用。")
-                    .setPositiveButton("管理 API",(d,w)->open(a,"api",null)).setNegativeButton("取消",null).show(); return;
+        if (configured && LabConfig.prefs(a).getBoolean("api_consent",false)) {
+            try { action.run(); } finally { finished.run(); }
+            return;
         }
-        if (LabConfig.prefs(a).getBoolean("api_consent",false)) { action.run(); return; }
-        LabUi.dialog(a,"使用 OpenAI 处理视频")
+        android.app.AlertDialog prompt;
+        if (!configured) {
+            prompt = LabUi.dialog(a,"配置 API").setMessage("请先在 API 管理中添加并选用一个配置，字幕和总结可以共用。")
+                    .setPositiveButton("管理 API",(d,w)->{
+                        if(record.scope.equals(LabPlayback.scope())&&!a.isFinishing()&&!a.isDestroyed()&&active.active())open(a,"api",null);
+                    }).setNegativeButton("取消",null).create();
+        } else prompt = LabUi.dialog(a,"使用 OpenAI 处理视频")
                 .setMessage("会先生成或复用双语字幕。所需音频、字幕文字，以及你选择分析的画面会发送到 OpenAI，并产生 API 费用。")
                 .setPositiveButton("继续",(d,w)->{
-                    if (!record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed()) return;
+                    if (!record.scope.equals(LabPlayback.scope()) || a.isFinishing() || a.isDestroyed() || !active.active()) return;
                     LabConfig.prefs(a).edit().putBoolean("api_consent",true).apply(); action.run();
                 })
-                .setNegativeButton("取消",null).show();
+                .setNegativeButton("取消",null).create();
+        prompt.setOnDismissListener(d -> finished.run());
+        beforePrompt.run();
+        try { prompt.show(); }
+        catch (RuntimeException unavailable) { finished.run(); LabUi.notice(a,"暂时无法打开确认，请重试"); }
     }
     static boolean anyBusy() { return LabJobs.anyBusy(); }
     static void openTikTok(Activity a) {

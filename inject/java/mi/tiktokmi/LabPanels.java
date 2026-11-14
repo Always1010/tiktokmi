@@ -13,6 +13,7 @@ import java.util.WeakHashMap;
 public final class LabPanels {
     private static final String TAG = "mi.lab.pages";
     private static final WeakHashMap<Activity, Object> callbacks = new WeakHashMap<>();
+    private static final WeakHashMap<Activity, Long> backKeys = new WeakHashMap<>();
     private LabPanels() {}
 
     private static LabPage page(Activity activity) {
@@ -62,6 +63,21 @@ public final class LabPanels {
         current.onBackPressed();
         return true;
     }
+    /** The host's key delegate runs before Activity.onBackPressed on older back paths. */
+    public static boolean key(Activity activity, int code, android.view.KeyEvent event) {
+        if (code != android.view.KeyEvent.KEYCODE_BACK || event == null) return false;
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+            if (!backKeys.containsKey(activity) && !shown(activity) && !LabInlineDialog.shown(activity)
+                    && !LabOverlay.menuShown(activity) && !LabSummaryWindow.shown(activity)) return false;
+            backKeys.put(activity, event.getDownTime());
+            return true;
+        }
+        if (event.getAction() != android.view.KeyEvent.ACTION_UP) return false;
+        Long down = backKeys.remove(activity);
+        boolean captured = down != null && down == event.getDownTime();
+        if (event.isCanceled()) return captured;
+        return back(activity) || captured;
+    }
     static boolean seekSummary(Activity activity, String scope, String id, long position) {
         LabPage current = page(activity);
         if (current == null) return false;
@@ -78,6 +94,7 @@ public final class LabPanels {
         if (Build.VERSION.SDK_INT >= 33) Api33.changed(activity);
     }
     static void destroyed(Activity activity) {
+        backKeys.remove(activity);
         LabInlineDialog.dismissAll(activity);
         if (Build.VERSION.SDK_INT >= 33) Api33.remove(activity);
     }
@@ -93,7 +110,7 @@ public final class LabPanels {
                 if (current != null) back(current);
             };
             activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+                    android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
             callbacks.put(activity, callback);
         }
         static void remove(Activity activity) {

@@ -62,17 +62,19 @@ final class LabSummaryWindow {
     }
 
     static void showForPlayback(Activity a,LabRecord r,boolean visual) { show(a,r,true,visual,true); }
+    static boolean tryShowForPlayback(Activity a,LabRecord r,boolean visual) { return show(a,r,true,visual,true); }
     static void showForRecord(Activity a,LabRecord r) {
         show(a,r,false,LabConfig.prefs(a).getBoolean(SCREENSHOTS,false),false);
     }
-    private static void show(Activity a,LabRecord r,boolean playback,boolean visual,boolean generate) {
-        if(a==null||r==null||a.isFinishing()||a.isDestroyed()||Watch.here()!=a||!r.scope.equals(LabPlayback.scope()))return;
-        if(playback&&(!LabPlayback.visible(a)||!r.id.equals(LabPlayback.id())))return;
-        if(!(a.getWindow().getDecorView() instanceof ViewGroup))return;
+    private static boolean show(Activity a,LabRecord r,boolean playback,boolean visual,boolean generate) {
+        if(a==null||r==null||a.isFinishing()||a.isDestroyed()||Watch.here()!=a||!r.scope.equals(LabPlayback.scope()))return false;
+        if(playback&&(!LabPlayback.visible(a)||!r.id.equals(LabPlayback.id())))return false;
+        if(!(a.getWindow().getDecorView() instanceof ViewGroup))return false;
         returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual);current=opened;LabPanels.changed(a);
         // A saved result from either mode is immediately readable without API setup.
         if(generate&&!hasSummary(r)&&!LabJobs.busy(r))opened.start(visual,false);
         opened.load();
+        return true;
     }
     static boolean shown(Activity a) { return current != null && current.activity == a; }
     static boolean back(Activity a) { if (!shown(a)) return false; current.closeManually(); return true; }

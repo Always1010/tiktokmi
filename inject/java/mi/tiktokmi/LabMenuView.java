@@ -27,6 +27,7 @@ final class LabMenuView {
     }
 
     static View create(Context c, LabMenuAppearance appearance, String[] icons, String[] labels, Runnable[] actions, CheckBox footer, int[] colors) {
+        ScaleLayout scaled=new ScaleLayout(c,appearance.scale());
         LinearLayout grid = LabUi.column(c);
         grid.setPadding(LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10),LabUi.dp(c,10));
         grid.setBackground(LabUi.background(c,appearance.panelColor(),appearance.cornerRadiusDp));
@@ -56,6 +57,7 @@ final class LabMenuView {
                 title.setPadding(0,LabUi.dp(c,5),0,0);title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 tile.addView(title,new LinearLayout.LayoutParams(-1,-2));
                 tile.setOnClickListener(v->action.run());
+                scaled.tiles.add(new Tile(tile,image,title,icons[index]));
                 row.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
             }
             grid.addView(row,new LinearLayout.LayoutParams(-1,-2));
@@ -66,13 +68,33 @@ final class LabMenuView {
             footer.setTextSize(12);footer.setMinimumHeight(LabUi.dp(c,44));
             grid.addView(footer,new LinearLayout.LayoutParams(-1,-2));
         }
-        ScaleLayout scaled=new ScaleLayout(c,appearance.scale());
         scaled.addView(grid,new FrameLayout.LayoutParams(-1,-2));return scaled;
+    }
+
+    static void update(View content,String[] icons,String[] labels,int[] colors,boolean[] enabled) {
+        ScaleLayout grid=(ScaleLayout)content;
+        for(int i=0;i<grid.tiles.size();i++){
+            Tile item=grid.tiles.get(i);
+            if(!item.icon.equals(icons[i])){
+                item.icon=icons[i];item.image.setImageDrawable(new LabUi.Glyph(icons[i]));
+            }
+            if(!labels[i].contentEquals(item.title.getText())){
+                item.title.setText(labels[i]);item.view.setContentDescription(labels[i]);
+                if(Build.VERSION.SDK_INT>=26)item.view.setTooltipText(labels[i]);
+            }
+            item.image.setColorFilter(colors[i]);
+            item.view.setEnabled(enabled[i]);item.view.setAlpha(enabled[i]?1f:.5f);
+        }
+    }
+    private static final class Tile {
+        final View view;final ImageButton image;final TextView title;String icon;
+        Tile(View view,ImageButton image,TextView title,String icon){this.view=view;this.image=image;this.title=title;this.icon=icon;}
     }
 
     /** Native child transforms keep hit testing aligned with the scaled drawing. */
     private static final class ScaleLayout extends FrameLayout {
         private final float scale;
+        private final java.util.ArrayList<Tile> tiles=new java.util.ArrayList<>();
         ScaleLayout(Context c,float scale){super(c);this.scale=scale;}
         @Override protected void onMeasure(int widthSpec,int heightSpec) {
             int width=View.MeasureSpec.getSize(widthSpec);

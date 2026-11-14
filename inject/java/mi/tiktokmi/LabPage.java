@@ -92,6 +92,7 @@ public final class LabPage extends Fragment {
             page = safePage(state.getString("lab_page", "library")); recordId = state.getString("lab_id", "");
             visual = state.getBoolean("lab_visual", false); query = state.getString("lab_query", "");
             filter = state.getString("lab_filter", "all"); tag = state.getString("lab_tag", "");
+            if ("history".equals(state.getString("lab_page", ""))) filter = "history";
             libraryAnchor = state.getString("lab_library_anchor", ""); libraryTop = state.getInt("lab_library_top", 0);
             savedPosition = state.getInt("lab_position", 0); startAfterSeek = state.getBoolean("lab_seek_start", false);
             detailTab = state.getString("lab_detail_tab", "subtitles"); descriptionExpanded = state.getBoolean("lab_description_expanded", false);
@@ -113,7 +114,7 @@ public final class LabPage extends Fragment {
         if (!Lab.internalNavigation(intent)) return;
         String owner = intent.getStringExtra("scope");
         if (owner != null && !scope.equals(owner)) return;
-        navigate(safePage(intent.getStringExtra("page")), safeId(intent.getStringExtra("video_id")), "ai".equals(intent.getStringExtra("page")));
+        navigate(intent.getStringExtra("page"), safeId(intent.getStringExtra("video_id")), "ai".equals(intent.getStringExtra("page")));
     }
     void closing() { closed = true; generation++; if (transcript != null) transcript.stop(); }
     String location() { return scope + ":" + page + ":" + recordId; }
@@ -126,11 +127,13 @@ public final class LabPage extends Fragment {
         String requested = intent == null ? "library" : safePage(intent.getStringExtra("page"));
         boolean validOwner = owner == null || scope.equals(owner);
         page = validOwner ? requested : "library";
+        if (validOwner && intent != null && "history".equals(intent.getStringExtra("page"))) filter = "history";
+        if (validOwner && intent != null && "offline".equals(intent.getStringExtra("page"))) { filter = "offline"; query = ""; tag = ""; }
         recordId = validOwner && intent != null ? safeId(intent.getStringExtra("video_id")) : "";
         if (("ai".equals(page) || "detail".equals(page) || "watch".equals(page)) && recordId.isEmpty()) page = "library";
         detailTab = "subtitles"; descriptionExpanded = false; visual = false; autoSummary = "ai".equals(page); waitingForSubtitles=false; savedPosition = 0; startAfterSeek = false;
     }
-    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "menu_tools", "history", "api", "api_edit", "models", "prompts", "subtitles", "storage", "ai", "detail").contains(value) ? value : "library"; }
+    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "menu_tools", "api", "api_edit", "models", "prompts", "subtitles", "storage", "ai", "detail").contains(value) ? value : "library"; }
     private static String safeId(String value) { return value == null || value.length() > 512 ? "" : value; }
     @Override public void onResume() {
         activity.getWindow().setSoftInputMode((originalInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
@@ -208,6 +211,8 @@ public final class LabPage extends Fragment {
     }
     void accountChanged(){LabSummaryWindow.accountChanged();if(!scope.equals(LabPlayback.scope()))resetAccount();}
     private void navigate(String next, String id, boolean summarize) {
+        if ("history".equals(next)) filter = "history";
+        if ("offline".equals(next)) { filter = "offline"; query = ""; tag = ""; libraryAnchor = ""; libraryTop = 0; libraryView = null; }
         if(!page.equals(safePage(next))||!recordId.equals(id==null?"":id)){
             if(backPages.size()>=32){backPages.remove(0);backIds.remove(0);}
             backPages.add(page);backIds.add(recordId);
@@ -252,8 +257,6 @@ public final class LabPage extends Fragment {
                 LabConfig.prefs(activity).edit().putBoolean("library_grid", next).apply(); build();
             });
             header.addView(mode);
-            if ("library".equals(page)) header.addView(LabUi.icon(activity, "history", "生成历史", () -> navigate("history", "", false)));
-            header.addView(LabUi.icon(activity, "tune", "实验设置", () -> navigate("settings", "", false)));
         }
         else if ("ai".equals(page)) header.addView(LabUi.icon(activity, "tune", "实验设置", () -> navigate("settings", "", false)));
         shell.addView(header); shell.addView(LabUi.line(activity));
@@ -290,7 +293,6 @@ public final class LabPage extends Fragment {
             case "appearance": return "浮球与小窗";
             case "menu_appearance": return "菜单外观";
             case "menu_tools": return "编辑菜单";
-            case "history": return "生成历史";
             case "settings": return "设置";
             case "api": return "API 管理";
             case "api_edit": return recordId.isEmpty() ? "添加 API" : "编辑 API";
@@ -321,10 +323,9 @@ public final class LabPage extends Fragment {
         LinearLayout row = LabUi.row(activity); scroll.addView(row); parent.addView(scroll); return row;
     }
 
-    private boolean browsing() { return "library".equals(page) || "history".equals(page); }
+    private boolean browsing() { return "library".equals(page); }
     private void buildLibrary() {
         LinearLayout content = LabUi.column(activity); content.setPadding(dp(16), dp(4), dp(16), 0); body.addView(content);
-        if ("history".equals(page)) content.addView(label("生成过字幕或总结的视频自动收录 · 最近生成优先 · 最多 500 条"));
         if (!LabConfig.enabled(activity)) {
             content.addView(LabUi.text(activity, "字幕、解读和视频资料，保存在当前账号的资料库。", 14, LabUi.MUTED));
             content.addView(label("先启用浮球，再回到 TikTok 视频中使用。"));
@@ -334,7 +335,8 @@ public final class LabPage extends Fragment {
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2); searchLp.setMargins(0, dp(14), 0, dp(14)); content.addView(search, searchLp);
         search.addTextChangedListener(new TextWatcher() { public void beforeTextChanged(CharSequence s,int a,int c,int f){} public void onTextChanged(CharSequence s,int a,int b,int c){query=s.toString();paintCards();}public void afterTextChanged(Editable e){} });
         LinearLayout filters = horizontal(content);
-        for (String value : new String[]{"all", "favorites", "offline"}) filters.addView(chip(value.equals("all") ? "全部" : value.equals("favorites") ? "收藏" : "离线", value.equals(filter), () -> { filter = value; buildLibraryFilters(filters); paintCards(); }));
+        buildLibraryFilters(filters);
+        if ("history".equals(filter)) content.addView(label("最近生成优先 · 最多 500 条"));
         tagsRow = horizontal(content);
         FrameLayout results = new FrameLayout(activity); body.addView(results, new LinearLayout.LayoutParams(-1, 0, 1));
         libraryView = new LabLibraryView(activity, LabConfig.prefs(activity).getBoolean("library_grid", false), new LabLibraryView.Actions() {
@@ -350,7 +352,14 @@ public final class LabPage extends Fragment {
         loadLibrary();
     }
     private void buildLibraryFilters(LinearLayout row) {
-        row.removeAllViews(); for (String value : new String[]{"all", "favorites", "offline"}) row.addView(chip(value.equals("all") ? "全部" : value.equals("favorites") ? "收藏" : "离线", value.equals(filter), () -> { filter = value; buildLibraryFilters(row); paintCards(); }));
+        row.removeAllViews();
+        for (String value : new String[]{"all", "history", "favorites", "offline"})
+            row.addView(chip(value.equals("all") ? "全部" : value.equals("history") ? "生成历史" : value.equals("favorites") ? "收藏" : "离线", value.equals(filter), () -> {
+                if (value.equals(filter)) return;
+                filter = value; libraryAnchor = ""; libraryTop = 0; libraryView = null;
+                records = new ArrayList<>(); visibleRecords.clear(); offline = new LinkedHashSet<>(); warmedRecords = null;
+                build();
+            }));
     }
     private boolean beginLoad() {
         if (loading) { reloadPending = true; return false; }
@@ -364,7 +373,7 @@ public final class LabPage extends Fragment {
     private void loadLibrary() {
         if (!browsing() || !beginLoad()) return;
         final int ticket = generation; final String owner = scope; final Context app = getApplicationContext();
-        final boolean history = "history".equals(page);
+        final boolean history = "history".equals(filter);
         if (!Lab.enqueue(() -> {
             try {
                 List<LabRecord> loaded = history ? LabStore.history(app, owner) : LabStore.list(app, owner); Set<String> videos = new LinkedHashSet<>();
@@ -405,9 +414,9 @@ public final class LabPage extends Fragment {
         if (shown == 0) {
             LinearLayout empty = LabUi.column(activity); empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(20), dp(44), dp(20), dp(36));
-            TextView heading = LabUi.text(activity, records.isEmpty() ? ("history".equals(page) ? "还没有生成历史" : "资料库还是空的") : "没有找到资料", 18, LabUi.INK);
+            TextView heading = LabUi.text(activity, records.isEmpty() ? ("history".equals(filter) ? "还没有生成历史" : "资料库还是空的") : "没有找到资料", 18, LabUi.INK);
             heading.setGravity(Gravity.CENTER); empty.addView(heading);
-            TextView help = label(records.isEmpty() ? ("history".equals(page) ? "在视频中生成字幕或总结后，就会出现在这里。" : "在视频中点开 Mi 浮球，生成字幕、解读或保存视频后，就会出现在这里。") : "试试其他关键词，或切换筛选条件。");
+            TextView help = label(records.isEmpty() ? ("history".equals(filter) ? "在视频中生成字幕或总结后，就会出现在这里。" : "在视频中点开 Mi 浮球，生成字幕、解读或保存视频后，就会出现在这里。") : "试试其他关键词，或切换筛选条件。");
             help.setGravity(Gravity.CENTER); empty.addView(help);
             if (records.isEmpty()) empty.addView(LabUi.button(activity, "去看视频", () -> Lab.openTikTok(activity)));
             cards.addView(empty);
@@ -426,7 +435,20 @@ public final class LabPage extends Fragment {
     }
     private void dismissRecordDialog() { if(recordDialog!=null){recordDialog.dismiss();recordDialog=null;} }
     private void showRecordDialog(android.app.AlertDialog.Builder builder) { dismissRecordDialog();recordDialog=builder.create();recordDialog.show(); }
-    private void download(LabRecord selected) { if(owns(selected)){LabJobs.download(activity,selected.copy());paintStatus();} }
+    private void download(LabRecord selected) {
+        if (!owns(selected)) return;
+        final LabRecord snapshot = selected.copy(); final int ticket = generation; final String owner = scope;
+        final Context app = getApplicationContext();
+        if (!Lab.enqueue(() -> {
+            boolean saved = LabStore.offline(app, snapshot);
+            Lab.MAIN.post(() -> {
+                if (!active(ticket, owner) || !owns(snapshot)) return;
+                if (saved) navigate("offline", "", false);
+                else if (LabJobs.busy(snapshot)) LabUi.notice(activity, "此视频正在处理，请稍后重试");
+                else { LabJobs.download(activity, snapshot); paintStatus(); }
+            });
+        })) LabUi.notice(activity, "后台任务较多，请稍后重试");
+    }
     private void reload() { if (browsing()) loadLibrary(); else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false); }
     private void edit(LabRecord selected, LabStore.Editor editor, String success) {
         if(!owns(selected))return;
@@ -763,7 +785,7 @@ public final class LabPage extends Fragment {
     private void more(LabRecord selected) {
         if(!owns(selected))return;
         final LabRecord snapshot = selected.copy();
-        String[] actions = {"编辑标签", "保存离线视频", "打开原视频", "导出双语 SRT", "移除离线视频", "删除资料", "重新按整句翻译", "字幕设置", "查看总结小窗", "生成配置与记录"};
+        String[] actions = {"编辑标签", (offline.contains(snapshot.id) || snapshot.id.equals(recordId) && playerFile != null) ? "查看离线视频" : "保存离线视频", "打开原视频", "导出双语 SRT", "移除离线视频", "删除资料", "重新按整句翻译", "字幕设置", "查看总结小窗", "生成配置与记录"};
         showRecordDialog(LabUi.dialog(activity, "更多资料操作").setItems(actions, (d, which) -> {
             if(!owns(snapshot))return;
             if (which == 0) editTags(snapshot);
@@ -859,7 +881,6 @@ public final class LabPage extends Fragment {
         content.addView(LabUi.item(activity, "captions", "字幕设置", "语言、字号与字幕窗", false, () -> navigate("subtitles", "", false)));
         content.addView(LabUi.item(activity, "edit", "编辑菜单", "添加、移除与调整工具顺序", false, () -> navigate("menu_tools", "", false)));
         content.addView(LabUi.line(activity));
-        content.addView(LabUi.item(activity, "history", "生成历史", "自动收录，最多保留 500 条", false, () -> navigate("history", "", false)));
         content.addView(LabUi.item(activity, "folder", "我的资料库", "已保存的字幕、总结与离线视频", false, () -> navigate("library", "", false)));
         content.addView(LabUi.item(activity, "storage", "存储管理", "查看占用与清理临时缓存", false, () -> navigate("storage", "", false)));
         final int ticket = generation; final String owner = scope; final Context app = getApplicationContext();

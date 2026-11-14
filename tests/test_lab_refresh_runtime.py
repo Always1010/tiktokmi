@@ -23,7 +23,7 @@ class LabRefreshRuntimeTest(unittest.TestCase):
         activity = '''package mi.tiktokmi;import android.content.*;import java.util.*;import java.io.*;
 public class LabActivity extends Context{
  final LabActivity activity=this;
- String page="library",scope="one",recordId="",answer="";int generation,paints,apiChecks;boolean resumed=true,loading,reloadPending,recordBuilt,autoSummary,waitingForSubtitles,visual;
+ String filter="all",page="library",scope="one",recordId="",answer="";int generation,paints,apiChecks;boolean resumed=true,loading,reloadPending,recordBuilt,autoSummary,waitingForSubtitles,visual;
  LabRecord record;File playerFile;List<LabRecord> records=new ArrayList<>();Set<String> offline=new LinkedHashSet<>();
  List<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();Box cards=new Box();LabLibraryPlayer libraryPlayer;
  boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
@@ -51,6 +51,8 @@ public class LabActivity extends Context{
   Lab.accept=false;a.loadRecord(false);check(!a.loading,"rejected record load is retryable");Lab.accept=true;
   LabStore.missing=true;a.loadRecord(false);Lab.one();check(a.page.equals("library")&&a.record==null&&a.loading,"deleted record discards stale actions and begins library load");Lab.one();check(!a.loading,"old record completion cannot clear the new library request");LabStore.missing=false;
   LabStore.fail=true;a.loadLibrary();Lab.one();check(!a.loading,"disk read failure releases loading state");LabStore.fail=false;
+  a.loadLibrary();a.filter="history";a.build();int beforeHistory=a.paints;Lab.one();check(a.paints==beforeHistory&&a.loading,"old all-results callback cannot paint or unlock history filter");Lab.one();check(LabStore.histories==1&&a.records.size()==1&&!a.loading,"history filter reads generation order through its own store index");
+  a.filter="all";a.build();Lab.one();check(a.records.isEmpty(),"all filter returns to the complete library query");
   LabRecord selected=new LabRecord();a.edit(selected,r->{} ,"saved");LabPlayback.owner="two";Lab.one();check(LabStore.writes==0,"account switch rejects a queued edit before storage mutation");
   LabPlayback.owner="one";a.edit(selected,r->{},"saved");Lab.one();check(LabStore.writes==1,"valid edit writes once");while(!Lab.queue.isEmpty())Lab.one();
   a.page="ai";a.recordId="video";LabStore.saved.visualSummary="saved visual";a.autoSummary=true;a.build();Lab.one();
@@ -72,8 +74,8 @@ public class LabActivity extends Context{
             "android/content/Context.java": 'package android.content;public class Context{public Context getApplicationContext(){return this;}}',
             "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="one",id="video",error="",summary="",visualSummary="";boolean sentenceTranslationPending;LabRecord copy(){return this;}boolean bilingualComplete(){return true;}}',
             "mi/tiktokmi/LabStore.java": '''package mi.tiktokmi;import java.util.*;import java.io.*;import android.content.*;class LabStore{
- static boolean missing,fail;static int writes;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static void update(Context c,String owner,String id,Editor e){writes++;}
- static List<LabRecord> history(Context c,String owner){return list(c,owner);}
+ static boolean missing,fail;static int writes,histories;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static void update(Context c,String owner,String id,Editor e){writes++;}
+ static List<LabRecord> history(Context c,String owner){histories++;return java.util.Collections.singletonList(saved);}
  static List<LabRecord> list(Context c,String owner){if(fail)throw new IllegalStateException();return new ArrayList<>();}
  static LabRecord get(Context c,String owner,String id){return missing?null:saved;}static boolean offline(Context c,LabRecord r){return false;}static File video(Context c,LabRecord r){return null;}}''',
             "mi/tiktokmi/LabJobs.java": '''package mi.tiktokmi;class LabJobs{static int summaries;static boolean forced,selectedVisual;static boolean busy(LabRecord r){return false;}static String kind(LabRecord r){return "";}

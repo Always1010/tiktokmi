@@ -22,14 +22,14 @@ public class Resources { public static class Configuration{public float fontScal
 import android.content.Context;
 public class View {
  public static final int IMPORTANT_FOR_ACCESSIBILITY_NO=2;
- public ViewGroup parent;public boolean clickable;public CharSequence tooltip;private OnClickListener listener;
+ public ViewGroup parent;public boolean clickable,enabled=true;public float alpha=1;public CharSequence tooltip;private OnClickListener listener;
  public interface OnClickListener{void onClick(View v);} public View(Context c){}
  public void setOnClickListener(OnClickListener value){listener=value;clickable=true;}
  public boolean touch(boolean up){
-  if(!clickable&&(tooltip==null||tooltip.length()==0))return false;
+  if(!enabled)return true;if(!clickable&&(tooltip==null||tooltip.length()==0))return false;
   if(up&&clickable&&listener!=null)listener.onClick(this);return true;
  }
- public void setClickable(boolean value){clickable=value;} public void setTooltipText(CharSequence value){tooltip=value;}
+ public void setEnabled(boolean value){enabled=value;}public void setAlpha(float value){alpha=value;}public void setClickable(boolean value){clickable=value;} public void setTooltipText(CharSequence value){tooltip=value;}
  public void setFocusable(boolean value){} public void setContentDescription(CharSequence value){}
  public void setImportantForAccessibility(int value){} public void setForceDarkAllowed(boolean value){}
  public void setBackground(Object value){} public void setPadding(int a,int b,int c,int d){}
@@ -66,7 +66,7 @@ public class ImageView extends android.view.View{public ImageView(android.conten
     "android/content/res/ColorStateList.java": "package android.content.res;public class ColorStateList{public static ColorStateList valueOf(int color){return new ColorStateList();}}",
     "android/widget/CheckBox.java": "package android.widget;public class CheckBox extends TextView{public CheckBox(android.content.Context c){super(c);}public void setTextColor(int c){}public void setButtonTintList(android.content.res.ColorStateList c){}public void setTextSize(float v){}}",
     "android/widget/ImageButton.java": "package android.widget;public class ImageButton extends ImageView{public ImageButton(android.content.Context c){super(c);setClickable(true);}}",
-    "android/widget/TextView.java": "package android.widget;public class TextView extends android.view.View{public TextView(android.content.Context c){super(c);}public void setGravity(int v){}}",
+    "android/widget/TextView.java": "package android.widget;public class TextView extends android.view.View{public TextView(android.content.Context c){super(c);}public CharSequence text=\"\";public void setText(CharSequence value){text=value;}public CharSequence getText(){return text;}public void setGravity(int v){}}",
     "mi/tiktokmi/LabMenuAppearance.java": """package mi.tiktokmi;
 class LabMenuAppearance{int cornerRadiusDp=24;int panelColor(){return 0;}int inkColor(){return LabUi.INK;}float scale(){return 1;}}
 """,
@@ -95,6 +95,13 @@ public class Test{
    ViewGroup grid=(ViewGroup)root.getChildAt(0);
    for(int i=0;i<labels.length;i++)routes((LinearLayout)((ViewGroup)grid.getChildAt(i/3)).getChildAt(i%3),labels[i]+" API "+api);
    if(api>=26)check(((ViewGroup)grid.getChildAt(0)).getChildAt(0).tooltip!=null,"menu tile retains its tooltip");
+   View first=((ViewGroup)grid.getChildAt(0)).getChildAt(0);boolean[] enabled=new boolean[labels.length];java.util.Arrays.fill(enabled,true);enabled[0]=false;
+   String[] changed=labels.clone();changed[0]="Saving favorite";int[] colors=new int[labels.length];colors[0]=123;
+   LabMenuView.update(root,icons,changed,colors,enabled);
+   check(first==((ViewGroup)grid.getChildAt(0)).getChildAt(0)&&!first.enabled&&first.alpha==.5f,"updates retain tiles and disable pending action");
+   check(((TextView)((ViewGroup)first).getChildAt(1)).getText().equals("Saving favorite")&&((ImageView)((ViewGroup)first).getChildAt(0)).tint==123,"status text and color update in place");
+   int locked=calls;tap(((ViewGroup)first).getChildAt(0));check(calls==locked,"disabled tile never runs action");
+   enabled[0]=true;LabMenuView.update(root,icons,labels,colors,enabled);
    LinearLayout item=LabUi.item(c,"icon","Settings",null,false,()->calls++);
    routes(item,"shared settings row API "+api);
    if(api>=26)check(item.tooltip!=null,"settings row retains its tooltip");

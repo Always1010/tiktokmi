@@ -8,6 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
+    "android/app/AlertDialog.java": "package android.app;public class AlertDialog{public interface Dismiss{void dismissed(Object d);}public static AlertDialog last;Dismiss listener;public void setOnDismissListener(Dismiss value){listener=value;}public void show(){last=this;}public void dismiss(){if(listener!=null)listener.dismissed(this);}}",
     "mi/tiktokmi/LabNativeLibrary.java": "package mi.tiktokmi;class LabNativeLibrary{static void accountChanged(){}static void resumed(android.app.Activity a){}static void capture(android.content.Context c,LabRecord r,Object post,long revision){}}",
     "mi/tiktokmi/VideoActions.java": "package mi.tiktokmi;class VideoActions{static Object downloadPost(android.app.Activity a){return null;}}",
     "mi/tiktokmi/LabCovers.java": "package mi.tiktokmi;class LabCovers{static void prefetch(android.content.Context c,LabRecord r){}}",
@@ -18,7 +19,7 @@ DOUBLES = {
     "android/os/Handler.java": "package android.os;public class Handler{final java.util.Queue<Runnable> tasks=new java.util.concurrent.ConcurrentLinkedQueue<>();public Handler(Looper l){}public boolean post(Runnable task){tasks.add(task);return true;}public void drain(){for(Runnable task;(task=tasks.poll())!=null;)task.run();}}",
     "mi/tiktokmi/Version.java": "package mi.tiktokmi;class Version{static boolean LITE;}",
     "mi/tiktokmi/Watch.java": "package mi.tiktokmi;class Watch{static android.app.Activity current;static android.app.Activity here(){return current;}}",
-    "mi/tiktokmi/LabPanels.java": "package mi.tiktokmi;class LabPanels{static int opens;static android.content.Intent last;static boolean shown(android.app.Activity a){return false;}static boolean open(android.app.Activity a,android.content.Intent i){opens++;last=i;return true;}static void accountChanged(android.app.Activity a){}static void close(android.app.Activity a){}}",
+    "mi/tiktokmi/LabPanels.java": "package mi.tiktokmi;class LabPanels{static int opens;static boolean canOpen=true;static android.content.Intent last;static boolean shown(android.app.Activity a){return false;}static boolean open(android.app.Activity a,android.content.Intent i){if(!canOpen)return false;opens++;last=i;return true;}static void accountChanged(android.app.Activity a){}static void close(android.app.Activity a){}}",
     "mi/tiktokmi/LabInlineDialog.java": "package mi.tiktokmi;class LabInlineDialog{static void dismissAll(android.app.Activity a){}}",
     "mi/tiktokmi/LabActivity.java": "package mi.tiktokmi;class LabActivity extends android.app.Activity{void accountChanged(){}}",
     "mi/tiktokmi/LabSummaryWindow.java": "package mi.tiktokmi;class LabSummaryWindow{static android.app.Activity remembered,restored;static void rememberForReturn(android.app.Activity a){remembered=a;}static void restoreAfterReturn(android.app.Activity a){restored=a;}}",
@@ -35,14 +36,14 @@ DOUBLES = {
     "mi/tiktokmi/LabUi.java": """package mi.tiktokmi;class LabUi{
         interface Click{void run(Object dialog,int which);}static Click positive;static int dialogs,notices;
         static void notice(android.app.Activity a,String text){notices++;}static Builder dialog(android.app.Activity a,String text){dialogs++;return new Builder();}
-        static class Builder{Builder setMessage(String text){return this;}Builder setPositiveButton(String text,Click action){positive=action;return this;}Builder setNegativeButton(String text,Click action){return this;}void show(){}}
+        static class Builder{Builder setMessage(String text){return this;}Builder setPositiveButton(String text,Click action){positive=action;return this;}Builder setNegativeButton(String text,Click action){return this;}android.app.AlertDialog create(){return new android.app.AlertDialog();}}
     }""",
 }
 
 HARNESS = r'''package mi.tiktokmi;
 import android.app.Activity;import java.util.concurrent.*;
 public class Test {
- static int actions;
+ static int actions,finished,hidden;static boolean active=true;
  static void check(boolean value,String what){if(!value)throw new AssertionError(what);}
  static void flush()throws Exception{CountDownLatch idle=new CountDownLatch(1);Lab.io(idle::countDown);check(idle.await(3,TimeUnit.SECONDS),"library queue drained");Lab.MAIN.drain();}
  public static void main(String[] args)throws Exception{
@@ -65,6 +66,17 @@ public class Test {
   check(actions==2&&LabConfig.consent,"valid confirmation grants consent and starts action");
   Lab.confirmAi(activity,selected,()->actions++);check(actions==3,"prior valid consent permits explicit current-account action");
   LabPlayback.owner="two";Lab.confirmAi(activity,selected,()->actions++);check(actions==3,"prior consent does not bypass account check");
+  LabPlayback.owner="one";LabConfig.consent=false;
+  Lab.confirmAi(activity,selected,()->actions++,()->active,()->hidden++,()->finished++);
+  check(hidden==1&&finished==0,"prompt hides menu until it is dismissed");active=false;LabUi.positive.run(null,0);android.app.AlertDialog.last.dismiss();
+  check(actions==3&&finished==1&&!LabConfig.consent,"expired menu consent neither runs nor grants permission, but finishes");
+  active=true;Lab.confirmAi(activity,selected,()->actions++,()->active,()->hidden++,()->finished++);android.app.AlertDialog.last.dismiss();
+  check(actions==3&&finished==2,"cancel invokes completion without starting action");
+  Lab.confirmAi(activity,selected,()->actions++,()->active,()->hidden++,()->finished++);LabUi.positive.run(null,0);android.app.AlertDialog.last.dismiss();
+  check(actions==4&&finished==3&&LabConfig.consent,"accept runs once and finishes after dismissal");
+  Lab.confirmAi(activity,selected,()->actions++,()->active,()->hidden++,()->finished++);
+  check(actions==5&&finished==4&&hidden==3,"prior consent finishes without temporarily hiding menu");
+  LabPlayback.owner="two";actions=3;
   LabActivity library=new LabActivity();Lab.openTikTok(library);
   check(library.starts==1&&library.finishing,"return to video removes the laboratory screen from the task");
   Lab.openTikTok(activity);check(activity.starts==1&&!activity.finishing,"host activity is retained");
@@ -76,12 +88,14 @@ public class Test {
   LabPlayback.showing=true;int starts=activity.starts;
   for(String page:new String[]{"settings","library","detail","api","subtitles","models","prompts"})Lab.open(activity,page,selected);
   check(activity.starts==starts&&LabPanels.opens==7&&Lab.internalNavigation(LabPanels.last),"all video tool pages stay in their native player Activity");
-  LabConfig.configured=false;Lab.confirmAi(activity,selected,()->actions++);LabUi.positive.run(null,0);
+  LabPanels.canOpen=false;check(!Lab.tryOpen(activity,"library",selected)&&activity.starts==starts,"failed panel handoff reports failure without launching another Activity");LabPanels.canOpen=true;
+  LabConfig.configured=false;Lab.confirmAi(activity,selected,()->actions++);int opens=LabPanels.opens;LabPlayback.owner="two";LabUi.positive.run(null,0);
+  check(LabPanels.opens==opens,"old-account API setup confirmation cannot navigate");LabPlayback.owner="one";LabUi.positive.run(null,0);
   check(activity.starts==starts&&"api".equals(LabPanels.last.getStringExtra("page")),"missing API setup does not take playback to another Activity");LabConfig.configured=true;LabPlayback.showing=false;
   LabPlayback.owner="one";CountDownLatch busy=new CountDownLatch(1),unblock=new CountDownLatch(1),drained=new CountDownLatch(64);
   Lab.io(()->{busy.countDown();try{unblock.await(3,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
   check(busy.await(3,TimeUnit.SECONDS),"worker blocked for queue capacity check");for(int i=0;i<64;i++)check(Lab.enqueue(drained::countDown),"bounded queue has room");
-  int notices=LabUi.notices;Lab.current(activity,r->actions++);check(LabUi.notices==notices+1,"rejected user action reports a retryable busy state");
+  int notices=LabUi.notices;Lab.current(activity,r->actions++,()->finished++);check(finished==5,"rejected current read releases pending operation");check(LabUi.notices==notices+1,"rejected user action reports a retryable busy state");
   unblock.countDown();check(drained.await(3,TimeUnit.SECONDS),"queued work drains");flush();check(actions==3,"rejected action is not executed later");
  }
 }'''

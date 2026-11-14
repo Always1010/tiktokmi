@@ -67,9 +67,9 @@ public class MenuAppearanceHarness {
   p.edit().putBoolean("enabled",true).putString("model","selected-model").putString("api_key","keep-existing-secret")
    .putInt("subtitle_size",21).putInt("menu_appearance_future",42).apply();
   java.util.List<LabMenuItems.Tool> defaults=LabMenuItems.read(c);
-  check(defaults.contains(LabMenuItems.Tool.HISTORY),"new menus include generation history");
-  java.util.List<LabMenuItems.Tool> tools=LabMenuItems.decode("SUMMARY,UNKNOWN,HISTORY,SUMMARY,SETTINGS");
-  check(tools.size()==3&&tools.get(0)==LabMenuItems.Tool.SUMMARY&&tools.get(1)==LabMenuItems.Tool.HISTORY,"decode preserves order and removes duplicates and unknown tools");
+  check(defaults.contains(LabMenuItems.Tool.LIBRARY)&&defaults.size()==6,"one library entry in default menu");
+  java.util.List<LabMenuItems.Tool> tools=LabMenuItems.decode("SUMMARY,UNKNOWN,HISTORY,LIBRARY,SUMMARY,SETTINGS");
+  check(tools.size()==3&&tools.get(0)==LabMenuItems.Tool.SUMMARY&&tools.get(1)==LabMenuItems.Tool.LIBRARY,"legacy history merges with library without duplicate tools");
   tools=LabMenuItems.move(tools,LabMenuItems.Tool.SETTINGS,LabMenuItems.Tool.SUMMARY);
   LabMenuItems.save(c,tools);
   check(LabMenuItems.read(c).equals(tools)&&tools.get(0)==LabMenuItems.Tool.SETTINGS,"reordered tools survive reopening");

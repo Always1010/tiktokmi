@@ -17,8 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /** A library supplies data to TikTok's own detail feed and media engine. */
 public final class LabNativeLibrary {
@@ -80,13 +78,15 @@ public final class LabNativeLibrary {
                         try {
                             Object service = Class.forName("com.ss.android.ugc.aweme.DetailFeedServiceImpl").getConstructor().newInstance();
                             Object response = service.getClass().getMethod("LIZJ", String.class, String.class)
-                                    .invoke(service, new JSONArray(batch).toString(), "mi_library");
+                                    .invoke(service, batch.toString(), "mi_library");
                             Object rows = NativeRead.field(response, "items");
                             if (rows instanceof List) for (Object post : (List<?>) rows) {
                                 String id = NativeRead.aid(post);
                                 if (batch.contains(id) && NativeRead.get(post, "getVideo") != null) fresh.put(id, post);
                             }
-                        } catch (Exception failedRequest) { break; }
+                        } catch (Exception failedRequest) {
+                            Diary.note("library native batch: " + failedRequest.getClass().getSimpleName());
+                        }
                         final int done = Math.min(ids.size(), start + 20);
                         Lab.MAIN.post(() -> { if (pending(weak, scope, ticket, revision)) loading.setMessage("正在准备原生播放 · " + done + " / " + queue.size()); });
                     }
@@ -98,14 +98,23 @@ public final class LabNativeLibrary {
                     LabRecord stored = LabStore.get(app, scope, item.id);
                     if (stored == null) { missing++; continue; }
                     Object post = fresh.remove(item.id);
-                    String json = "";
+                    if (post == null && selected.equals(item.id) && connected(app)) try {
+                        Object service = Class.forName("com.ss.android.ugc.aweme.DetailFeedServiceImpl").getConstructor().newInstance();
+                        post = service.getClass().getMethod("LJIIJJI", String.class, String.class).invoke(service, item.id, "mi_library");
+                    } catch (Exception unavailable) { }
                     if (post != null) try {
-                        json = NativeJson.encode(post);
-                        if (scope.equals(LabPlayback.scope())) LabStore.saveNativePost(app, scope, item.id, json, revision, Version.TIKTOK);
+                        String json = NativeJson.encode(post);
+                        Object copy = decode(json);
+                        if (item.id.equals(NativeRead.aid(copy)) && NativeRead.get(copy, "getVideo") != null
+                                && scope.equals(LabPlayback.scope()))
+                            LabStore.saveNativePost(app, scope, item.id, json, revision, Version.TIKTOK);
                     } catch (Exception | StackOverflowError invalidSnapshot) { }
-                    if (json.isEmpty()) json = LabStore.nativePost(app, scope, item.id, Version.TIKTOK);
-                    post = null;
-                    if (!json.isEmpty()) try { post = decode(json); } catch (Exception malformed) { post = null; }
+                    // Fresh responses already belong to this queue; persistence must not gate playback.
+                    if (post == null || !item.id.equals(NativeRead.aid(post)) || NativeRead.get(post, "getVideo") == null) {
+                        post = null;
+                        String json = LabStore.nativePost(app, scope, item.id, Version.TIKTOK);
+                        if (!json.isEmpty()) try { post = decode(json); } catch (Exception | StackOverflowError malformed) { }
+                    }
                     File file = LabStore.existingVideo(app, stored);
                     boolean offline = file != null && file.isFile() && file.length() > 0;
                     if (post == null && offline && selected.equals(item.id))
@@ -177,6 +186,15 @@ public final class LabNativeLibrary {
         for (String dimension : new String[]{"Width", "Height"})
             type.getMethod("set" + dimension, int.class).invoke(address, (int) NativeRead.number(NativeRead.get(video, "get" + dimension)));
         return address;
+    }
+
+    /** The page's initial items and its operator must share the same session model. */
+    public static Object model(Object component, Object original) {
+        Session current = session;
+        Object owner = NativeRead.field(component, "LLJZ");
+        if (current == null || !(owner instanceof Activity) || !current.scope.equals(LabPlayback.scope())) return original;
+        Intent intent = ((Activity) owner).getIntent();
+        return intent != null && current.token.equals(intent.getStringExtra(TOKEN)) ? current.model : original;
     }
 
     /** Called at the native operator factory; other detail feeds keep their existing operator. */

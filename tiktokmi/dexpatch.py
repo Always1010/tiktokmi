@@ -978,6 +978,23 @@ def rewrite_anchored(root: str) -> Dict[str, int]:
                 text=re.sub(r"(?ms)^\.method public final oX\(Ljava/util/List;\)V.*?^\.end method",native_comment_items,text)
             if "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration or "Lcom/ss/android/ugc/aweme/feed/model/Video;" in declaration:
                 factory = "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration
+                if factory:
+                    model_route = "Lmi/tiktokmi/LabNativeLibrary;->model(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+                    if model_route in text:
+                        counts["native library model"] = 1
+                    else:
+                        def library_model(match):
+                            register = match[1]
+                            return (match[0] + "    move-object/from16 v0, p0\n"
+                                    + "    move-object/from16 v1, " + register + "\n"
+                                    + "    invoke-static {v0, v1}, " + model_route + "\n"
+                                    + "    move-result-object " + register + "\n"
+                                    + "    check-cast " + register + ", LX/0sN6;\n")
+                        text, hits = re.subn(
+                            r"(?m)^    sget-object (v\d+), LX/0lEv;->LIZ:LX/0sN6;\n"
+                            r"(?=(?:\s*\.line \d+\n|[ \t]*\n)*    invoke-virtual \{p0, \1\}, Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;->Tp)",
+                            library_model, text)
+                        if hits: counts["native library model"] = hits
                 signature = r"Tp\(LX/0sN6;\)LX/1Cow;" if factory else r"getPlayAddr\(\)Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;"
                 bridge = "operator" if factory else "source"
                 result = "LX/1Cow;" if factory else "Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;"
@@ -1521,6 +1538,7 @@ START_ROUTE = "Lmi/tiktokmi/Launcher;->route(Landroid/content/Intent;)V"
 LAB_ROOT_ACTIVITY = "LX/1AV8;"
 # The native root delegate can consume Back before ComponentActivity sees it.
 LAB_BACK_ROUTE = "Lmi/tiktokmi/LabPanels;->back(Landroid/app/Activity;)Z"
+LAB_KEY_ROUTE = "Lmi/tiktokmi/LabPanels;->key(Landroid/app/Activity;ILandroid/view/KeyEvent;)Z"
 
 
 def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
@@ -1550,13 +1568,16 @@ def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
 
     def lab_back(match):
         body = match.group(0)
-        if LAB_BACK_ROUTE in body:
-            counts["native laboratory back"] = counts.get("native laboratory back", 0) + 1
+        key = "onKey" in body.split("\n", 1)[0]
+        route = LAB_KEY_ROUTE if key else LAB_BACK_ROUTE
+        label = "native laboratory back keys" if key else "native laboratory back"
+        if route in body:
+            counts[label] = counts.get(label, 0) + 1
             return body
         registers = re.search(r"(?m)^\s*\.(registers|locals) (\d+)\s*$", body)
-        if not registers or int(registers[2]) < (2 if registers[1] == "registers" else 1):
+        if not registers or int(registers[2]) < ((4 if key else 2) if registers[1] == "registers" else 1):
             raise RuntimeError("Native laboratory back callback has no scratch register")
-        # v0 is a local in this parameterless instance method; annotations stay on the method.
+        # Each verified callback has a local v0; annotations stay on the method.
         rows = body.splitlines(keepends=True)
         inside = False
         for at in range(1, len(rows)):
@@ -1567,12 +1588,12 @@ def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
                 inside = True
             elif word and not word.startswith((".registers", ".locals", ".prologue", ".line", ".param", ".end param")):
                 break
-        rows[at:at] = ["    invoke-static {p0}, " + LAB_BACK_ROUTE + "\n",
+        rows[at:at] = ["    invoke-static {" + ("p0, p1, p2" if key else "p0") + "}, " + route + "\n",
                        "    move-result v0\n",
                        "    if-eqz v0, :mi_lab_native_back\n",
-                       "    return-void\n",
+                       "    return v0\n" if key else "    return-void\n",
                        "    :mi_lab_native_back\n"]
-        counts["native laboratory back"] = counts.get("native laboratory back", 0) + 1
+        counts[label] = counts.get(label, 0) + 1
         return "".join(rows)
 
     for owner in (STARTER, LAB_ROOT_ACTIVITY):
@@ -1587,6 +1608,8 @@ def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
                 r"(?ms)^(\.method public startActivityForResult\(Landroid/content/Intent;I(?:Landroid/os/Bundle;)?\)V\n)(.*?^\.end method)",
                 shown, changed)
         changed = re.sub(r"(?ms)^\.method public onBackPressed\(\)V\n.*?^\.end method", lab_back, changed)
+        if owner == LAB_ROOT_ACTIVITY:
+            changed = re.sub(r"(?ms)^\.method public onKey(?:Down|Up)\(ILandroid/view/KeyEvent;\)Z\n.*?^\.end method", lab_back, changed)
         if changed != text:
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(changed)
@@ -2329,6 +2352,8 @@ def rewrite_targets() -> List[str]:
     out.append(HDR_QUESTION)
     out.append(START_ROUTE)
     out.append(LAB_BACK_ROUTE)
+    out.append(LAB_KEY_ROUTE)
+    out.append("Lmi/tiktokmi/LabNativeLibrary;->model(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
     out.extend(["%s->title()Ljava/lang/String;" % SETTINGS_CELL,
                 "%s->again(Ljava/lang/Object;ZZI)Ljava/lang/Object;" % SETTINGS_CELL,
                 "%s->draw(ZLjava/lang/Object;)Z" % SETTINGS_CELL])

@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class NativeLibraryPatchTest(unittest.TestCase):
     def test_native_factory_and_media_bridges_are_scoped_and_idempotent(self):
         fixtures = {
-            'Factory.smali': '.class public Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;\n.super Ljava/lang/Object;\n.method public Tp(LX/0sN6;)LX/1Cow;\n    .registers 5\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
+            'Factory.smali': '.class public Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;\n.super Ljava/lang/Object;\n.method public onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V\n    .registers 14\n    sget-object v4, LX/0lEv;->LIZ:LX/0sN6;\n    invoke-virtual {p0, v4}, Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;->Tp(LX/0sN6;)LX/1Cow;\n    sget-object v0, LX/0lEv;->LIZ:LX/0sN6;\n    return-void\n.end method\n.method public Tp(LX/0sN6;)LX/1Cow;\n    .registers 5\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
             'Video.smali': '.class public Lcom/ss/android/ugc/aweme/feed/model/Video;\n.super Ljava/lang/Object;\n.method public final getPlayAddr()Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;\n    .registers 3\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -23,12 +23,16 @@ class NativeLibraryPatchTest(unittest.TestCase):
                 (pathlib.Path(directory) / name).write_text(source)
             counts = rewrite_anchored(directory)
             self.assertEqual(counts.get('native library feed'), 1)
+            self.assertEqual(counts.get('native library model'), 1)
+            text = (pathlib.Path(directory) / 'Factory.smali').read_text()
+            self.assertIn('move-result-object v4\n    check-cast v4, LX/0sN6;', text)
+            self.assertIn('    sget-object v0, LX/0lEv;->LIZ:LX/0sN6;\n    return-void', text)
             self.assertEqual(counts.get('native library local source'), 1)
             for name in fixtures:
                 text = (pathlib.Path(directory) / name).read_text()
                 self.assertIn('if-eqz v0, :mi_library_original', text)
                 self.assertIn(':mi_library_original\n    const/4 v0, 0x0', text)
-            self.assertFalse(rewrite_anchored(directory))
+            self.assertEqual(rewrite_anchored(directory), {'native library model': 1})
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
@@ -55,11 +59,11 @@ class NativeLibraryRuntimeTest(unittest.TestCase):
             'mi/tiktokmi/Version.java': 'package mi.tiktokmi;class Version{static boolean LITE;static String TIKTOK="47.2.41";}',
             'mi/tiktokmi/Diary.java': 'package mi.tiktokmi;class Diary{static void note(String message){System.err.println(message);}}',
             'mi/tiktokmi/LabUi.java': '''package mi.tiktokmi;class LabUi{static String last="";static void notice(android.app.Activity a,String text){last=text;}static android.app.AlertDialog.Builder dialog(android.app.Activity a,String title){return new android.app.AlertDialog.Builder();}}''',
-            'mi/tiktokmi/NativeJson.java': '''package mi.tiktokmi;import org.json.*;import com.ss.android.ugc.aweme.feed.model.*;class NativeJson{static boolean fail;static String encode(Object post){if(fail)throw new StackOverflowError("recursive model");return ((Aweme)post).json.toString();}static Object decode(String json,Class<?> type){return new Aweme(new JSONObject(json));}}''',
+            'mi/tiktokmi/NativeJson.java': '''package mi.tiktokmi;import org.json.*;import com.ss.android.ugc.aweme.feed.model.*;class NativeJson{static boolean fail,failDecode;static String encode(Object post){if(fail)throw new StackOverflowError("recursive model");return ((Aweme)post).json.toString();}static Object decode(String json,Class<?> type){if(failDecode)throw new IllegalArgumentException("invalid snapshot");return new Aweme(new JSONObject(json));}}''',
             'com/ss/android/ugc/aweme/feed/model/Aweme.java': '''package com.ss.android.ugc.aweme.feed.model;import org.json.*;public class Aweme{public JSONObject json;public Video video=new Video();public Aweme(JSONObject j){json=j;}public String getAid(){return json.optString("aweme_id","");}public Video getVideo(){return video;}}''',
             'com/ss/android/ugc/aweme/feed/model/Video.java': '''package com.ss.android.ugc.aweme.feed.model;public class Video{public final VideoUrlModel original=new VideoUrlModel();public int getDuration(){return 10000;}public int getWidth(){return 1080;}public int getHeight(){return 1920;}public VideoUrlModel getPlayAddr(){return original;}}''',
             'com/ss/android/ugc/aweme/feed/model/VideoUrlModel.java': '''package com.ss.android.ugc.aweme.feed.model;import java.util.*;public class VideoUrlModel{public List<String> urls=Collections.singletonList("https://video.test/original");public String uri,id;public void setUrlList(List<String> v){urls=v;}public void setUri(String v){uri=v;}public void setSourceId(String v){id=v;}public void setDuration(double v){}public void setWidth(int v){}public void setHeight(int v){}}''',
-            'com/ss/android/ugc/aweme/DetailFeedServiceImpl.java': '''package com.ss.android.ugc.aweme;import java.util.*;import org.json.*;import com.ss.android.ugc.aweme.feed.model.*;public class DetailFeedServiceImpl{public static int calls;public static Runnable during;public static boolean fail;public static List<String> requested;public static class Response{public List<Aweme> items=new ArrayList<>();}public Object LIZJ(String ids,String from){calls++;if(during!=null){Runnable r=during;during=null;r.run();}if(fail)throw new RuntimeException("offline");JSONArray rows=new JSONArray(ids);Response r=new Response();requested=new ArrayList<>();for(int i=rows.length()-1;i>=0;i--){String id=(String)rows.opt(i);requested.add(id);r.items.add(new Aweme(new JSONObject().put("aweme_id",id).put("desc","fresh").put("digg_count",42)));}return r;}}''',
+            'com/ss/android/ugc/aweme/DetailFeedServiceImpl.java': '''package com.ss.android.ugc.aweme;import java.util.*;import org.json.*;import com.ss.android.ugc.aweme.feed.model.*;public class DetailFeedServiceImpl{public static int calls;public static Runnable during;public static boolean fail;public static List<String> requested;public static int singleCalls;public static boolean empty;public static class Response{public List<Aweme> items=new ArrayList<>();}public Object LIZJ(String ids,String from){calls++;if(during!=null){Runnable r=during;during=null;r.run();}if(fail)throw new RuntimeException("offline");if(ids.contains("\\\""))throw new AssertionError("host batch IDs must be numeric");JSONArray rows=new JSONArray(ids);Response r=new Response();requested=new ArrayList<>();for(int i=rows.length()-1;i>=0;i--){String id=String.valueOf(rows.opt(i));requested.add(id);if(!empty)r.items.add(new Aweme(new JSONObject().put("aweme_id",id).put("desc","fresh").put("digg_count",42)));}return r;}public Object LJIIJJI(String id,String from){singleCalls++;return fail?null:new Aweme(new JSONObject().put("aweme_id",id).put("desc","single").put("digg_count",42));}}''',
             'com/bytedance/router/SmartRouter.java': '''package com.bytedance.router;public class SmartRouter{public static int opens;public static android.app.Activity target;public static Route buildRoute(android.content.Context c,String path){if(!path.equals("//aweme/detail"))throw new AssertionError(path);return new Route();}public static class Route{android.os.Bundle params;public Route withParam(android.os.Bundle p){params=p;return this;}public void open(){opens++;target=new android.app.Activity();target.intent.params=params;if(!params.getString("video_from").equals("from_no_request"))throw new AssertionError();}}}''',
             'X/AsN6.java': 'package X;public class AsN6{}',
             'X/Alk4.java': '''package X;public class Alk4 extends AsN6{public java.util.List<?> posts;public Alk4(java.util.List<?> values){posts=new java.util.ArrayList<>(values);}public boolean isHasMore(){return false;}public void loadMoreList(Object... args){}}''',
@@ -99,7 +103,7 @@ public class Test{
  static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
  static LabRecord record(String id)throws Exception{LabRecord r=new LabRecord();r.scope=LabPlayback.owner;r.id=id;r.title="saved";r.sources.add("https://video.test/"+id);return LabStore.remember(new android.content.Context(),r);}
  static void offline(LabRecord r)throws Exception{java.nio.file.Files.write(LabStore.video(new android.content.Context(),r).toPath(),new byte[]{1,2,3});}
- static X.Alk4 bind(){Watch.current=SmartRouter.target;Object operator=LabNativeLibrary.operator(new Component(Watch.current));check(operator instanceof X.AQMo,"native operator created");LabNativeLibrary.resumed(Watch.current);return (X.Alk4)((X.AQMo)operator).model;}
+ static X.Alk4 bind(){Watch.current=SmartRouter.target;Object supplied=LabNativeLibrary.model(new Component(Watch.current),null);check(supplied instanceof X.Alk4,"native page receives the same model before operator creation");Object operator=LabNativeLibrary.operator(new Component(Watch.current));check(operator instanceof X.AQMo,"native operator created");LabNativeLibrary.resumed(Watch.current);check(((X.AQMo)operator).model==supplied,"page initial items and operator share the same queue");return (X.Alk4)((X.AQMo)operator).model;}
  static List<String> ids(X.Alk4 model){List<String> ids=new ArrayList<>();for(Object post:model.posts)ids.add(((Aweme)post).getAid());return ids;}
  public static void main(String[] args)throws Exception{
   android.content.Context.root=new File(args[0]);android.content.Context c=new android.content.Context();LabActivity library=new LabActivity();Watch.current=library;
@@ -112,6 +116,7 @@ public class Test{
   check(local.getVideo().getPlayAddr().urls.get(0).startsWith("https://"),"native metadata and global video model stay untouched");
   check(local.json.optLong("digg_count",0)==42,"fresh native interaction data remains attached");
   check(LabNativeLibrary.source(new Video())==null,"unrelated native player is never redirected");
+  Object unrelated=new Object();check(LabNativeLibrary.model(new Component(new Activity()),unrelated)==unrelated,"ordinary native initial model remains untouched");
   check(LabNativeLibrary.operator(new Component(new Activity()))==null,"ordinary detail feed keeps its own operator");
   new java.io.FileOutputStream(OfflineComments.archive("one","2")).close();OfflineComments.active=new java.lang.ref.WeakReference<>(new OfflineComponent(local));
   check(!OfflineComments.eligible("2"),"library native comments never substitute saved comments for network responses");
@@ -122,6 +127,8 @@ public class Test{
   check(!LabStore.nativePost(c,"one","2",Version.TIKTOK).isEmpty(),"full original metadata persisted");check(LabStore.nativePost(c,"one","2","next-version").isEmpty(),"host-version mismatch safely rejects native snapshot");
   android.net.ConnectivityManager.connected=false;Watch.current=library;int calls=DetailFeedServiceImpl.calls;LabNativeLibrary.open(library,Arrays.asList(a,b),"2",0);Lab.drain();model=bind();check(ids(model).equals(Arrays.asList("1","2"))&&DetailFeedServiceImpl.calls==calls,"offline restart uses stored metadata without requests");
   android.net.ConnectivityManager.connected=true;NativeJson.fail=true;Watch.current=library;LabNativeLibrary.open(library,Arrays.asList(a),"1",0);Lab.drain();model=bind();check(ids(model).equals(Arrays.asList("1")),"invalid live snapshot falls back to intact cached metadata");NativeJson.fail=false;
+  LabRecord uncached=record("4");NativeJson.failDecode=true;Watch.current=library;LabNativeLibrary.open(library,Arrays.asList(uncached),"4",0);Lab.drain();model=bind();check(ids(model).equals(Arrays.asList("4")),"fresh native object plays even if persistence cannot round trip");NativeJson.failDecode=false;
+  DetailFeedServiceImpl.empty=true;Watch.current=library;int singleCalls=DetailFeedServiceImpl.singleCalls;LabNativeLibrary.open(library,Arrays.asList(a),"1",0);Lab.drain();model=bind();check(DetailFeedServiceImpl.singleCalls==singleCalls+1&&ids(model).equals(Arrays.asList("1")),"missing selected batch entry retries host single detail API");DetailFeedServiceImpl.empty=false;
   android.net.ConnectivityManager.connected=false;
   LabRecord legacy=record("3");offline(legacy);Watch.current=library;int beforeLegacy=SmartRouter.opens;LabNativeLibrary.open(library,Arrays.asList(legacy),"3",0);Lab.drain();check(SmartRouter.opens==beforeLegacy&&LabUi.last.contains("联网")&&LabStore.offline(c,legacy),"pre-upgrade media survives and missing native metadata gets an actionable message");
   android.net.ConnectivityManager.connected=true;LabNativeLibrary.open(library,Arrays.asList(legacy),"3",0);Lab.drain();model=bind();check(ids(model).equals(Arrays.asList("3")),"old records acquire native metadata on first online open");

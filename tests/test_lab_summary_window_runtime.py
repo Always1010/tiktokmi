@@ -62,8 +62,9 @@ public class AlertDialog{public static AlertDialog last;public interface Click{v
 SUMMARY_DOUBLES["mi/tiktokmi/LabRecord.java"] = '''package mi.tiktokmi;
 class LabRecord{String scope="account",id="video",summary="",visualSummary="",error="",sentenceSourceHash="";long durationMs;java.util.List<LabCue> cues=new java.util.ArrayList<>(),sentenceCues=new java.util.ArrayList<>();
  String key(){return scope+":"+id;}LabRecord copy(){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.summary=summary;r.visualSummary=visualSummary;r.error=error;r.durationMs=durationMs;r.sentenceSourceHash=sentenceSourceHash;for(LabCue c:cues)r.cues.add(c==null?null:c.copy());for(LabCue c:sentenceCues)r.sentenceCues.add(c.copy());return r;}}'''
-SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"] = SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"].replace(
-    'boolean getBoolean(', 'String getString(String key,String fallback){Object v=data.get(key);return v instanceof String?(String)v:fallback;}boolean getBoolean(')
+if "String getString(" not in SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"]:
+    SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"] = SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"].replace(
+        'boolean getBoolean(', 'String getString(String key,String fallback){Object v=data.get(key);return v instanceof String?(String)v:fallback;}boolean getBoolean(')
 SUMMARY_DOUBLES["mi/tiktokmi/LabPanels.java"] = "package mi.tiktokmi;class LabPanels{static String place=\"\";static String location(android.app.Activity a){return place;}static boolean shown(android.app.Activity a){return false;}static void changed(android.app.Activity a){}static boolean seekSummary(android.app.Activity a,String scope,String id,long p){if(!(a instanceof LabActivity))return false;((LabActivity)a).seekSummary(scope,id,p);return true;}}"
 SUMMARY_DOUBLES["mi/tiktokmi/LabActivity.java"] = '''package mi.tiktokmi;class LabActivity extends android.app.Activity{int seeks;String scope,id;long position;void seekSummary(String s,String i,long p){seeks++;scope=s;id=i;position=p;}}'''
 SUMMARY_DOUBLES["mi/tiktokmi/LabUi.java"] = '''package mi.tiktokmi;

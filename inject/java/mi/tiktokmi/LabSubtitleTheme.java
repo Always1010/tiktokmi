@@ -16,6 +16,13 @@ final class LabSubtitleTheme {
         int index = index(id); return index == 8 ? custom | 0xFF000000 : FOREGROUNDS[index == 0 ? night ? 1 : 2 : index];
     }
     static int alpha(int color, int percent) { return (color & 0x00FFFFFF) | (Math.max(0, Math.min(100, percent)) * 255 / 100 << 24); }
+    static int controlInk(int background) {
+        double light = .2126 * linear(background >> 16 & 255) + .7152 * linear(background >> 8 & 255) + .0722 * linear(background & 255);
+        return light > .179 ? 0xFF000000 : 0xFFFFFFFF;
+    }
+    private static double linear(int channel) {
+        double value = channel / 255.; return value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4);
+    }
     static int color(String value, int fallback) {
         if (value == null || !value.matches("#[0-9a-fA-F]{6}")) return fallback;
         return 0xFF000000 | Integer.parseInt(value.substring(1), 16);

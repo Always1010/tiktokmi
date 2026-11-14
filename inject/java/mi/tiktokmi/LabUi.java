@@ -156,11 +156,15 @@ final class LabUi {
         }
     }
 
-    private static final class Glyph extends Drawable {
+    static final class Glyph extends Drawable {
         private final String kind;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Bitmap bitmap;
         private ColorFilter colorFilter;
+        private ColorStateList tint;
+        private android.graphics.PorterDuff.Mode tintMode = android.graphics.PorterDuff.Mode.SRC_IN;
+        private ColorFilter tintFilter;
+        private int tintColor;
         Glyph(String name) {
             kind = name; String encoded = Icons.PNG.get(name); Bitmap loaded = null;
             if (encoded != null) try {
@@ -173,9 +177,10 @@ final class LabUi {
         @Override public void draw(Canvas c) {
             int count = c.save(); c.translate(getBounds().left, getBounds().top);
             c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+            p.setColorFilter(colorFilter != null ? colorFilter : tintFilter);
             if (bitmap != null) {
-                p.setColorFilter(colorFilter != null ? colorFilter : new android.graphics.PorterDuffColorFilter(INK, android.graphics.PorterDuff.Mode.SRC_IN));
-                c.drawBitmap(bitmap, null, new RectF(0, 0, 24, 24), p); p.setColorFilter(colorFilter);
+                if (colorFilter == null && tintFilter == null) p.setColorFilter(new android.graphics.PorterDuffColorFilter(INK, android.graphics.PorterDuff.Mode.SRC_IN));
+                c.drawBitmap(bitmap, null, new RectF(0, 0, 24, 24), p);
             } else {
                 p.setStyle(Paint.Style.STROKE);
                 if (kind.equals("close")) { c.drawLine(6,6,18,18,p); c.drawLine(18,6,6,18,p); }
@@ -213,6 +218,19 @@ final class LabUi {
         private void path(Canvas c, float[] points) { Path line = new Path(); line.moveTo(points[0],points[1]); for(int i=2;i<points.length;i+=2)line.lineTo(points[i],points[i+1]); c.drawPath(line,p); }
         @Override public void setAlpha(int alpha) { p.setAlpha(alpha); invalidateSelf(); }
         @Override public void setColorFilter(ColorFilter filter) { colorFilter = filter; p.setColorFilter(filter); invalidateSelf(); }
+        @Override public void setTintList(ColorStateList colors) { tint = colors; updateTint(); }
+        @Override public void setTintMode(android.graphics.PorterDuff.Mode mode) { tintMode = mode; tintFilter = null; updateTint(); }
+        @Override public boolean isStateful() { return tint != null && tint.isStateful(); }
+        @Override protected boolean onStateChange(int[] state) { return updateTint(); }
+        private boolean updateTint() {
+            if (tint == null || tintMode == null) {
+                boolean changed = tintFilter != null; tintFilter = null; invalidateSelf(); return changed;
+            }
+            int color = tint.getColorForState(getState(), tint.getDefaultColor());
+            if (tintFilter != null && tintColor == color) return false;
+            tintColor = color; tintFilter = new android.graphics.PorterDuffColorFilter(color, tintMode);
+            invalidateSelf(); return true;
+        }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return 24; }
         @Override public int getIntrinsicHeight() { return 24; }

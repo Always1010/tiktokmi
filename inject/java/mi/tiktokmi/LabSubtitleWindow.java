@@ -29,7 +29,7 @@ final class LabSubtitleWindow {
     private final Runnable dismissed;
     private final Rect bounds = new Rect();
     private FrameLayout card;
-    private LinearLayout panel, body, pager;
+    private LinearLayout panel, header, body, pager;
     private TextView pageLabel;
     private ImageButton previous, nextPage;
     private final List<ImageButton> buttons = new ArrayList<>();
@@ -39,7 +39,7 @@ final class LabSubtitleWindow {
     private int page, timelinePage = -1;
     private long cueStart, cueEnd;
     private TextView chinese, original, hint, clock, chineseToggle, originalToggle;
-    private ImageButton playback;
+    private ImageButton playback, resize;
     private Drawable playImage, pauseImage;
     private LabRecord record;
     private LabRecord projectedRecord;
@@ -108,7 +108,7 @@ final class LabSubtitleWindow {
         card = new FrameLayout(activity); card.setElevation(dp(10)); card.setClipToOutline(true); card.setOnClickListener(v -> { });
         if (Build.VERSION.SDK_INT >= 29) card.setForceDarkAllowed(false);
         panel = LabUi.column(activity); card.addView(panel, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout header = LabUi.row(activity); header.setPadding(dp(5), 0, dp(5), 0);
+        header = LabUi.row(activity); header.setPadding(dp(5), 0, dp(5), 0);
         View.OnTouchListener drag = gesture(false); header.setOnTouchListener(drag);
         ImageButton grip = icon("grip", "拖动字幕窗", () -> { }); grip.setPadding(dp(5), dp(8), dp(5), dp(8));
         header.addView(grip, new LinearLayout.LayoutParams(dp(24), dp(32))); grip.setOnTouchListener(drag);
@@ -130,7 +130,7 @@ final class LabSubtitleWindow {
         previous = icon("back", "上一屏字幕", () -> manualPage(-1)); nextPage = icon("back", "下一屏字幕", () -> manualPage(1)); nextPage.setRotation(180);
         pageLabel = LabUi.textExact(activity, "", 10, -1); pager.addView(previous); pager.addView(pageLabel); pager.addView(nextPage);
         panel.addView(pager, new LinearLayout.LayoutParams(-1, dp(32))); pager.setVisibility(View.GONE);
-        ImageButton resize = icon("resize", "拖动调整字幕宽度，高度自动适应", () -> { }); resize.setAlpha(.4f); resize.setPadding(dp(4), dp(4), dp(4), dp(4)); resize.setOnTouchListener(gesture(true));
+        resize = icon("resize", "拖动调整字幕宽度，高度自动适应", () -> { }); resize.setPadding(dp(4), dp(4), dp(4), dp(4)); resize.setOnTouchListener(gesture(true));
         card.addView(resize, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.BOTTOM | Gravity.RIGHT));
         hint = LabUi.textExact(activity, "", 11, -1); clock = LabUi.textExact(activity, "", 11, -1);
     }
@@ -169,16 +169,21 @@ final class LabSubtitleWindow {
         if (styleKey.equals(key)) return; styleKey = key; languageMode = nextMode;
         chinese.setVisibility((languageMode & 1) != 0 ? View.VISIBLE : View.GONE); original.setVisibility((languageMode & 2) != 0 ? View.VISIBLE : View.GONE);
         LabSubtitleAppearance.type(chinese, appearance.font, appearance.weight); LabSubtitleAppearance.type(original, Math.max(12, appearance.font - 2), appearance.weight);
-        int ink = appearance.foreground(LabUi.night(activity)); chinese.setTextColor(ink); original.setTextColor(LabSubtitleTheme.alpha(ink, 72)); pageLabel.setTextColor(ink);
-        card.setBackground(LabUi.background(activity, appearance.background(LabUi.night(activity)), 16));
-        languageStyle(chineseToggle, (languageMode & 1) != 0); languageStyle(originalToggle, (languageMode & 2) != 0);
-        for (ImageButton button : buttons) button.setImageTintList(ColorStateList.valueOf(ink));
+        int ink = appearance.foreground(LabUi.night(activity)); chinese.setTextColor(ink); original.setTextColor(LabSubtitleTheme.alpha(ink, 72));
+        int background = appearance.background(LabUi.night(activity));
+        int controlBackground = background | 0xFF000000, controlInk = LabSubtitleTheme.controlInk(controlBackground);
+        card.setBackground(LabUi.background(activity, background, 16));
+        header.setBackgroundColor(controlBackground); pager.setBackgroundColor(controlBackground);
+        pageLabel.setTextColor(controlInk); resize.setBackground(LabUi.touch(activity, controlBackground, 7));
+        languageStyle(chineseToggle, (languageMode & 1) != 0, controlInk, controlBackground);
+        languageStyle(originalToggle, (languageMode & 2) != 0, controlInk, controlBackground);
+        for (ImageButton button : buttons) button.setImageTintList(ColorStateList.valueOf(controlInk));
         pageKey = "";
     }
 
-    private void languageStyle(TextView button, boolean selected) {
-        int ink = appearance.foreground(LabUi.night(activity)); button.setTextColor(LabSubtitleTheme.alpha(ink, selected ? 100 : 50));
-        button.setBackground(LabUi.touch(activity, LabSubtitleTheme.alpha(ink, selected ? 12 : 0), 7)); button.setSelected(selected);
+    private void languageStyle(TextView button, boolean selected, int ink, int background) {
+        button.setTextColor(selected ? background : ink);
+        button.setBackground(LabUi.touch(activity, selected ? ink : 0, 7)); button.setSelected(selected);
         button.setContentDescription((button == chineseToggle ? "中文字幕" : "原文字幕") + (selected ? "，已显示" : "，已隐藏"));
     }
 

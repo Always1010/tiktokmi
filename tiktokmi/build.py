@@ -849,6 +849,9 @@ class Build:
         feature_hits[dexpatch.HDR_LABEL]=0
         feature_hits[dexpatch.START_LABEL]=0
         feature_hits["native laboratory back"]=0
+        feature_hits["native laboratory back keys"]=0
+        for feature in ("native library model", "native library feed", "native library local source"):
+            feature_hits[feature]=0
         feature_hits["native missing string"]=0
         feature_hits[dexpatch.SETTINGS_LABEL]=0
         feature_hits["native window brightness"]=0
@@ -894,6 +897,9 @@ class Build:
             feature_hits[dexpatch.HDR_LABEL] += counts.get(dexpatch.HDR_LABEL,0)
             feature_hits[dexpatch.START_LABEL] += counts.get(dexpatch.START_LABEL,0)
             feature_hits["native laboratory back"] += counts.get("native laboratory back",0)
+            feature_hits["native laboratory back keys"] += counts.get("native laboratory back keys",0)
+            for feature in ("native library model", "native library feed", "native library local source"):
+                feature_hits[feature] += counts.get(feature,0)
             feature_hits["native missing string"] += sum(v for key,v in counts.items() if "getString" in key and ("0TFu" in key or "0TVv" in key))
             feature_hits[dexpatch.SETTINGS_LABEL] += counts.get(dexpatch.SETTINGS_LABEL,0)
             menu_rows += counts.get(dexpatch.LITE_MENU_LABEL,0)
@@ -945,6 +951,8 @@ class Build:
         missing=[feature for feature,hits in feature_hits.items() if not hits]
         if 0 < feature_hits["native laboratory back"] < 2:
             missing.append("native laboratory back (need native delegate and dispatcher)")
+        if 0 < feature_hits["native laboratory back keys"] < 2:
+            missing.append("native laboratory back keys (need both key down and key up)")
         if 0 < feature_hits[dexpatch.BACKGROUND_LABEL] < 2:
             missing.append(dexpatch.BACKGROUND_LABEL + " (need both reads)")
         if feature_hits["native offline comments response"] < 4:

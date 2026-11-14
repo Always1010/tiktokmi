@@ -37,6 +37,11 @@ public class SubtitleAppearanceTest {
   }
   check(prefs.getString("subtitle_segmentation","").equals("original")&&!prefs.getBoolean("subtitle_hold_gaps",true),"appearance saving preserves reading preferences");
   a.theme="auto";a.opacity=100;check(a.background(false)!=a.background(true)&&a.foreground(false)!=a.foreground(true),"auto responds to both system themes");
+  for(int bg:new int[]{0xff17191e,0xfff5f3ef,0xff183e34,0xff172f4a,0xff352b46,0xff472d3b,0xffefe2ca,0xff747474,0xff757575,0xff767676,0xff203844}){
+   double x=luminance(bg),y=luminance(LabSubtitleTheme.controlInk(bg));
+   check((Math.max(x,y)+.05)/(Math.min(x,y)+.05)>=4.5,"toolbar contrast survives presets, custom colors and threshold");
+   check(LabSubtitleTheme.controlInk(bg)==LabSubtitleTheme.controlInk(bg&0x00ffffff),"body opacity does not fade controls");
+  }
   prefs.edit().putString("subtitle_theme","invalid").putInt("subtitle_font",999).putInt("subtitle_opacity",-1).putInt("subtitle_weight",912).putInt("subtitle_min_height",999).putInt("subtitle_max_height",1).putString("subtitle_background","#bad").apply();
   a=LabSubtitleAppearance.read(prefs);check(a.theme.equals("cinema")&&a.font==32&&a.opacity==0&&a.weight==500&&a.minHeight==220&&a.maxHeight==220&&a.background==0xFF17191E,"invalid values bounded without corrupting saved text");
   prefs.edit().putString("subtitle_font","wrong type").putBoolean("subtitle_theme",true).apply();a=LabSubtitleAppearance.read(prefs);check(a.font==20&&a.theme.equals("cinema"),"bad preference types recover");

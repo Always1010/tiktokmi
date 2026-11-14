@@ -10,14 +10,14 @@ final class LabMenuItems {
     enum Tool {
         CAPTIONS("captions", "双语字幕"), SUMMARY("article", "AI 总结"),
         FAVORITE("star_outline", "收藏"), DOWNLOAD("download", "离线保存"),
-        HISTORY("history", "生成历史"), LIBRARY("folder", "我的资料库"), SETTINGS("tune", "实验设置"),
+        LIBRARY("folder", "我的资料库"), SETTINGS("tune", "实验设置"),
         API("key", "API 管理"), SUBTITLES("captions", "字幕设置"), APPEARANCE("palette", "浮球与小窗");
         final String icon, title;
         Tool(String icon, String title) { this.icon = icon; this.title = title; }
     }
     static List<Tool> defaults() {
         return new ArrayList<>(Arrays.asList(Tool.CAPTIONS, Tool.SUMMARY, Tool.FAVORITE, Tool.DOWNLOAD,
-                Tool.HISTORY, Tool.LIBRARY, Tool.SETTINGS));
+                Tool.LIBRARY, Tool.SETTINGS));
     }
     static List<Tool> read(Context context) {
         try { return decode(LabConfig.prefs(context).getString(KEY, null)); }
@@ -28,7 +28,7 @@ final class LabMenuItems {
         List<Tool> result = new ArrayList<>();
         for (String id : saved.split(",")) {
             try {
-                Tool tool = Tool.valueOf(id.trim());
+                Tool tool = "HISTORY".equals(id.trim()) ? Tool.LIBRARY : Tool.valueOf(id.trim());
                 if (!result.contains(tool)) result.add(tool);
             } catch (IllegalArgumentException unknown) { }
         }
