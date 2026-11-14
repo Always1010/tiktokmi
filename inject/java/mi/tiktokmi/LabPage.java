@@ -61,6 +61,8 @@ public final class LabPage extends Fragment {
     private LabApiSettings apiEditor;
     private LabAiSettings aiEditor;
     private LabLibraryView libraryView;
+    private LabTranscript transcript;
+    private Bundle transcriptState;
     private List<LabRecord> visibleRecords = new ArrayList<>();
     private List<LabRecord> warmedRecords;
     private String libraryAnchor = "";
@@ -93,6 +95,7 @@ public final class LabPage extends Fragment {
             libraryAnchor = state.getString("lab_library_anchor", ""); libraryTop = state.getInt("lab_library_top", 0);
             savedPosition = state.getInt("lab_position", 0); startAfterSeek = state.getBoolean("lab_seek_start", false);
             detailTab = state.getString("lab_detail_tab", "subtitles"); descriptionExpanded = state.getBoolean("lab_description_expanded", false);
+            transcriptState = state;
             ArrayList<String> pages=state.getStringArrayList("lab_back_pages"),ids=state.getStringArrayList("lab_back_ids");
             if(pages!=null&&ids!=null&&pages.size()==ids.size())for(int i=Math.max(0,pages.size()-32);i<pages.size();i++){
                 backPages.add(safePage(pages.get(i)));backIds.add(safeId(ids.get(i)));
@@ -112,7 +115,7 @@ public final class LabPage extends Fragment {
         if (owner != null && !scope.equals(owner)) return;
         navigate(safePage(intent.getStringExtra("page")), safeId(intent.getStringExtra("video_id")), "ai".equals(intent.getStringExtra("page")));
     }
-    void closing() { closed = true; generation++; }
+    void closing() { closed = true; generation++; if (transcript != null) transcript.stop(); }
     String location() { return scope + ":" + page + ":" + recordId; }
 
 
@@ -136,11 +139,13 @@ public final class LabPage extends Fragment {
         if (!scope.equals(LabPlayback.scope())) { resetAccount(); return; }
         if ("library".equals(page)) loadLibrary();
         else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false);
+        if (transcript != null) transcript.start();
     }
     @Override public void onPause() {
         LabSummaryWindow.dismiss(activity);
         if ("menu_appearance".equals(page)) LabMenuSettings.savePending(body);
         resumed = false; LabJobs.removeListener(listener);
+        if (transcript != null) transcript.stop();
         dismissRecordDialog();
         activity.getWindow().setSoftInputMode(originalInputMode);
         super.onPause();
@@ -150,11 +155,13 @@ public final class LabPage extends Fragment {
         super.onStop();
     }
     @Override public void onDestroy() {
+        if (transcript != null) transcript.stop();
         if (aiEditor != null) aiEditor.dismiss(); if (apiEditor != null) apiEditor.dismiss();
         closed = true; generation++; dismissRecordDialog(); releasePlayer(); LabJobs.removeListener(listener); super.onDestroy();
     }
     @Override public void onDestroyView() {
         generation++; dismissRecordDialog();
+        if (transcript != null) { transcript.stop(); transcript = null; }
         if (apiEditor != null) apiEditor.dismiss();
         if (aiEditor != null) aiEditor.dismiss();
         container = null;
@@ -165,6 +172,7 @@ public final class LabPage extends Fragment {
         out.putBoolean("lab_visual", visual); out.putString("lab_query", query); out.putInt("lab_position", savedPosition); out.putBoolean("lab_seek_start", startAfterSeek);
         out.putStringArrayList("lab_back_pages",backPages);out.putStringArrayList("lab_back_ids",backIds);
         out.putString("lab_detail_tab", detailTab); out.putBoolean("lab_description_expanded", descriptionExpanded);
+        if (transcript != null) transcript.save(out);
         if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); }
         out.putString("lab_filter", filter); out.putString("lab_tag", tag);
         out.putString("lab_library_anchor", libraryAnchor); out.putInt("lab_library_top", libraryTop);
@@ -216,6 +224,7 @@ public final class LabPage extends Fragment {
     private String getPackageName() { return activity.getPackageName(); }
     private boolean active(int ticket, String owner) { return ticket == generation && owner.equals(scope) && owner.equals(LabPlayback.scope()) && !isFinishing() && !isDestroyed(); }
     private void build() {
+        if (transcript != null) { transcript.stop(); transcript = null; }
         if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); libraryView = null; }
         if (apiEditor != null) apiEditor.dismiss();
         if (aiEditor != null) aiEditor.dismiss();
@@ -421,7 +430,11 @@ public final class LabPage extends Fragment {
     }
 
     private void buildDetail() {
-        LinearLayout content = scrollColumn(body, false);
+        transcript = new LabTranscript(activity, body, scope,
+                () -> resumed && container != null && !isFinishing() && !isDestroyed() && "detail".equals(page),
+                this::seek, () -> LabPanels.close(activity));
+        transcript.restore(transcriptState, recordId); transcriptState = null;
+        LinearLayout content = transcript.content;
         recordMeta = label("正在读取资料…"); content.addView(recordMeta);
         recordTitle = LabUi.text(activity, "", 15, LabUi.INK); recordTitle.setMaxLines(descriptionExpanded ? Integer.MAX_VALUE : 2);
         content.addView(recordTitle);
@@ -436,8 +449,9 @@ public final class LabPage extends Fragment {
             tabView.setOnClickListener(v -> { detailTab = key; paintRecord(); }); tabs.addView(tabView, new LinearLayout.LayoutParams(0, -2, 1)); detailTabs.add(tabView);
         }
         content.addView(tabs); content.addView(LabUi.line(activity)); buildStatus(content);
+        transcript.addControls();
         subtitleHint = label(""); content.addView(subtitleHint); detailActions = LabUi.column(activity); content.addView(detailActions);
-        subtitlesBody = LabUi.column(activity); content.addView(subtitlesBody);
+        subtitlesBody = transcript.rows; content.addView(subtitlesBody);
         summaryControls = LabUi.column(activity); content.addView(summaryControls);
         visual = LabConfig.prefs(activity).getBoolean(LabSummaryWindow.SCREENSHOTS, false);
         summaryControls.addView(toggle("附带视频截图", visual, checked -> { visual = checked; paintRecord(); }));
@@ -445,6 +459,7 @@ public final class LabPage extends Fragment {
         summaryHint = label(""); summaryControls.addView(summaryHint);
         answerBody = LabUi.column(activity); content.addView(answerBody); messagesBody = LabUi.column(activity); content.addView(messagesBody);
         buildComposer(); detailComposer = (LinearLayout) question.getParent();
+        if (resumed) transcript.start();
     }
     private void buildComposer() {
         LinearLayout composer = LabUi.row(activity); composer.setPadding(dp(16), dp(9), dp(12), dp(12)); composer.setBackgroundColor(LabUi.paper(activity));
@@ -573,13 +588,7 @@ public final class LabPage extends Fragment {
             if (subtitles && record.bilingualComplete() && record.sentenceTranslationPending) detailActions.addView(LabUi.button(activity, "继续按整句翻译", this::retranslate));
             if (summary) detailActions.addView(LabUi.button(activity, (visual ? record.visualSummary : record.summary).isEmpty() ? "生成总结" : "重新生成总结", this::requestSummary));
             for (int i = 0; i < detailActions.getChildCount(); i++) detailActions.getChildAt(i).setEnabled(!LabJobs.busy(record));
-            subtitlesBody.removeAllViews();
-            if (displayed.isEmpty()) subtitlesBody.addView(label("生成后，双语字幕会保存在这里。"));
-            else for (LabCue cue : displayed) {
-                LinearLayout item = LabUi.column(activity); item.setPadding(0, dp(9), 0, dp(9)); item.setBackground(LabUi.touch(activity, 0, 6));
-                item.addView(LabUi.text(activity, LabUi.time(cue.startMs) + " – " + LabUi.time(cue.endMs), 11, LabUi.MUTED));
-                item.addView(LabUi.text(activity, cueText(cue), 14, LabUi.INK)); item.setOnClickListener(v -> seek(cue.startMs)); item.setFocusable(true); subtitlesBody.addView(item); subtitlesBody.addView(LabUi.line(activity));
-            }
+            transcript.bind(record, displayed, subtitles);
             paintSummary(); paintMessages();
         } else if ("ai".equals(page)) {
             if (recordTitle != null) recordTitle.setText(title(record));

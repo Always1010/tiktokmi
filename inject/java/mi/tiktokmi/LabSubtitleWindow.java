@@ -119,8 +119,7 @@ final class LabSubtitleWindow {
         playback = icon("play", "播放视频", () -> { if (record == null || !LabPlayback.toggle(record.id)) LabUi.notice(activity, "当前播放器暂不支持播放控制，请使用视频原有控件"); });
         playImage = playback.getDrawable(); pauseImage = icon("pause", "暂停视频", () -> { }).getDrawable();
         header.addView(playback); header.addView(icon("tune", "字幕设置", this::settings));
-        header.addView(icon("more", "更多字幕操作", () -> LabUi.dialog(activity, "字幕")
-            .setMessage(hint.getText() + "\n" + clock.getText()).setPositiveButton("完整字幕资料", (d, which) -> { if (record != null) Lab.open(activity, "detail", record); }).setNegativeButton("关闭", null).show()));
+        header.addView(icon("article", "完整字幕资料", () -> { if (record != null) Lab.open(activity, "detail", record); }));
         header.addView(icon("close", "关闭当前视频的字幕窗", () -> { dismissedKey = sourceKey; hide(); dismissed.run(); }));
         panel.addView(header, new LinearLayout.LayoutParams(-1, dp(36)));
         body = LabUi.column(activity); body.setGravity(Gravity.TOP); body.setPadding(dp(16), dp(3), dp(16), dp(25));

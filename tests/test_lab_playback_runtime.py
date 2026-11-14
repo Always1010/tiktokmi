@@ -98,7 +98,9 @@ public class Test {
   start();check(LabPlayback.toggle("a")&&manager.pauses==1&&!manager.running,"verified native pause operation dispatched");
   check(LabPlayback.toggle("a")&&manager.resumes==1&&manager.running,"verified native resume operation dispatched");
   check(!LabPlayback.toggle("b")&&!LabPlayback.seek("b",20),"wrong requested video cannot control player");
+  check(LabPlayback.matches(activity,"a")&&!LabPlayback.matches(new Activity(),"a")&&!LabPlayback.matches(activity,"b"),"transcript observation belongs to the matching native video and host");
   manager.source="b";int seeks=manager.seeks;
+  check(!LabPlayback.matches(activity,"a"),"a reused manager with another source cannot highlight a stale transcript");
   check(!LabPlayback.toggle("a")&&!LabPlayback.seek("a",20)&&manager.pauses==1&&manager.resumes==1&&manager.seeks==seeks,"reused shared manager source blocks stale controls");
   manager.source="a";owner.post=B;
   check(!LabPlayback.toggle("a")&&!LabPlayback.seek("a",20),"reused controller post blocks stale controls");owner.post=A;

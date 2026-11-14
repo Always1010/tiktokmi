@@ -118,6 +118,9 @@ public final class LabPlayback {
         Object actual=NativeRead.get(manager(),"isPlaying");
         return actual instanceof Boolean ? (Boolean)actual : playing;
     }
+    static boolean matches(Activity activity, String expectedId) {
+        return expectedId != null && expectedId.equals(id) && visible(activity) && ownedManager(expectedId) != null;
+    }
     static boolean seek(String expectedId, long position) {
         Object m=ownedManager(expectedId);long length=duration();
         if(m==null||length<=0)return false;
