@@ -76,5 +76,5 @@ public final class Watch implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivityStarted(Activity activity) {}
     @Override public void onActivityStopped(Activity activity) {}
     @Override public void onActivitySaveInstanceState(Activity activity, Bundle out) {}
-    @Override public void onActivityDestroyed(Activity activity) { Lab.paused(activity); LabNativeLibrary.destroyed(activity); }
+    @Override public void onActivityDestroyed(Activity activity) { Lab.paused(activity); LabPanels.destroyed(activity); LabNativeLibrary.destroyed(activity); }
 }

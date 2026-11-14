@@ -13,18 +13,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
 class LabNavigationRuntimeTest(unittest.TestCase):
     def test_video_origin_settings_origin_and_api_editor(self):
-        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
+        source = (ROOT / "inject/java/mi/tiktokmi/LabPage.java").read_text()
         harness = '''package mi.tiktokmi;import java.util.*;
+class LabPanels {static void close(LabActivity a){a.finished=true;}}
 class Activity {boolean finished;public void onBackPressed(){finished=true;}}
 class Field {String text="draft";void setText(String v){text=v;}}
 class LabRecord {String scope="one",id="video";long durationMs=10000;}
 class LabNativeLibrary {static boolean returning;static int returns;static boolean returnTo(Object activity,String id,long position){if(returning)returns++;return returning;}}
-class LabPlayback {static String owner="one",current="video";static int seeks;static String scope(){return owner;}static boolean seek(String id,long p){if(!id.equals(current))return false;seeks++;return true;}}
+class LabPlayback {static String owner="one",current="video";static int seeks;static String scope(){return owner;}static String id(){return current;}static boolean visible(Object a){return showing;}static boolean showing;static boolean seek(String id,long p){if(!id.equals(current))return false;seeks++;return true;}}
 class Lab {static int opened;static void openTikTok(Object a){opened++;}}
 class LabUi {static String notice="";static void notice(Object a,String text){notice=text;}}
 class LabApiSettings {boolean blocked;boolean confirmLeave(Runnable leave){return blocked;}}
 class LabAiSettings {boolean blocked;boolean confirmLeave(Runnable leave){return blocked;}}
 public class LabActivity extends Activity {
+ final LabActivity activity=this;
  String page="library",recordId="",detailTab="subtitles",scope="one";boolean visual,autoSummary,waitingForSubtitles,descriptionExpanded,startAfterSeek;int savedPosition;
  Field question=new Field();LabApiSettings apiEditor;LabAiSettings aiEditor;ArrayList<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();
  List<LabRecord> visibleRecords=new ArrayList<>();LabRecord record;int opens;long nativePosition;void openNative(LabRecord r,long position){opens++;nativePosition=position;}boolean destroyed;boolean isFinishing(){return false;}boolean isDestroyed(){return destroyed;}
@@ -58,9 +60,11 @@ public class LabActivity extends Activity {
   int opens=reader.opens;reader.seekSummary("two","video",1000);reader.seekSummary("one","other",1000);
   LabPlayback.owner="two";reader.seekSummary("one","video",1000);LabPlayback.owner="one";reader.destroyed=true;reader.seekSummary("one","video",1000);reader.destroyed=false;
   check(reader.opens==opens,"stale account, video and destroyed reader cannot open playback");
-  LabNativeLibrary.returning=true;reader.seekSummary("one","video",2500);check(reader.opens==opens&&LabNativeLibrary.returns==1,"existing native queue is reused for timestamp jump");
+  LabPlayback.showing=true;reader.seekSummary("one","video",2000);check(reader.opens==opens&&reader.finished&&LabPlayback.seeks==1,"current video seeks in place and closes its tool page without opening another player");
+  LabPlayback.showing=false;LabNativeLibrary.returning=true;reader.seekSummary("one","video",2500);check(reader.opens==opens&&LabNativeLibrary.returns==1,"existing native queue is reused for timestamp jump");
   LabActivity library=new LabActivity();library.visibleRecords.add(new LabRecord());library.seekSummary("one","video",3000);
   check(library.opens==1&&library.nativePosition==3000&&library.page.equals("library"),"library summary keeps library page and opens native queue at time");
+  LabPlayback.showing=true;int libraryOpens=library.opens;library.seekSummary("one","video",3500);check(library.opens==libraryOpens&&library.finished&&LabPlayback.seeks==2,"library timestamp also seeks matching current video without reloading");LabPlayback.showing=false;
   library.seekSummary("one","missing",3000);check(library.opens==1,"missing result cannot escape the visible queue");
   for(String page:new String[]{"api","api_edit","models","prompts","subtitles","storage","appearance","menu_appearance"})check(safePage(page).equals(page),"settings child page is accepted");
  }

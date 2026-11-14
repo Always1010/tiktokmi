@@ -13,6 +13,33 @@ STARTER = (".class public Landroidx/activity/ComponentActivity;\n.super LX/1APY;
 
 
 class CrashFixHookTests(unittest.TestCase):
+    def test_laboratory_back_falls_through_to_the_native_dispatcher(self):
+        original = (STARTER + ".method public onBackPressed()V\n    .registers 2\n"
+                    "    .annotation runtime LX/0nVe;\n    .end annotation\n\n"
+                    "    invoke-virtual {p0}, Landroidx/activity/ComponentActivity;->getOnBackPressedDispatcher()Landroidx/activity/OnBackPressedDispatcher;\n"
+                    "    move-result-object v0\n    invoke-virtual {v0}, Landroidx/activity/OnBackPressedDispatcher;->LJ()V\n"
+                    "    return-void\n.end method\n")
+        with tempfile.TemporaryDirectory() as room:
+            folder = os.path.join(room, "androidx", "activity")
+            os.makedirs(folder)
+            path = os.path.join(folder, "ComponentActivity.smali")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(original)
+            native = os.path.join(room, "X", "1AV8.smali")
+            os.makedirs(os.path.dirname(native))
+            with open(native, "w", encoding="utf-8") as handle:
+                handle.write(".class public LX/1AV8;\n.super Landroidx/activity/ComponentActivity;\n" + original[original.index(".method public onBackPressed"):])
+            self.assertEqual(dexpatch.rewrite_starts(room)["native laboratory back"], 2)
+            with open(path, encoding="utf-8") as handle:
+                patched = handle.read()
+            self.assertIn("invoke-static {p0}, " + dexpatch.LAB_BACK_ROUTE, patched)
+            self.assertIn("if-eqz v0, :mi_lab_native_back\n    return-void\n    :mi_lab_native_back\n    invoke-virtual {p0}", patched)
+            self.assertIn("    .end annotation\n\n    invoke-static {p0}", patched)
+            self.assertEqual(dexpatch.rewrite_starts(room)["native laboratory back"], 2)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), patched)
+            self.assertIn(dexpatch.LAB_BACK_ROUTE, dexpatch.rewrite_targets())
+
     def test_every_start_is_shown_to_the_mod(self):
         with tempfile.TemporaryDirectory() as room:
             folder = os.path.join(room, "androidx", "activity")

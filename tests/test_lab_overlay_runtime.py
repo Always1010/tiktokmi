@@ -72,7 +72,7 @@ public class View{
  public interface OnLayoutChangeListener{void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob);}
  public View(Context context){}public void setOnTouchListener(OnTouchListener listener){touch=listener;}
  public boolean dispatchTouchEvent(MotionEvent event){return touch!=null&&touch.onTouch(this,event);}
- public void setOnClickListener(OnClickListener listener){click=listener;}
+ public void setOnClickListener(OnClickListener listener){click=listener;}public void setClickable(boolean value){}
  public boolean performClick(){clicks++;if(click!=null)click.onClick(this);return true;}
  public void setVisibility(int value){visibility=value;}public int getVisibility(){return visibility;}
  public boolean isShown(){return visibility==VISIBLE&&(parent==null||parent.isShown());}
@@ -129,7 +129,7 @@ public class FrameLayout extends ViewGroup{
     "android/widget/ScrollView.java": "package android.widget;public class ScrollView extends FrameLayout{public ScrollView(android.content.Context c){super(c);}public void setFillViewport(boolean v){}public void setVerticalScrollBarEnabled(boolean v){}}",
     "android/view/WindowManager.java": """package android.view;
 public class WindowManager{
- public static class LayoutParams{public static final int FLAG_DIM_BEHIND=2,FLAG_BLUR_BEHIND=4;public int flags,gravity,x,y;public void setBlurBehindRadius(int radius){}}
+ public static class LayoutParams{public static final int FLAG_NOT_FOCUSABLE=8,FLAG_DIM_BEHIND=2,FLAG_BLUR_BEHIND=4;public int flags,gravity,x,y;public void setBlurBehindRadius(int radius){}}
  public boolean isCrossWindowBlurEnabled(){return false;}
  public void addCrossWindowBlurEnabledListener(java.util.concurrent.Executor e,java.util.function.Consumer<Boolean> c){}
  public void removeCrossWindowBlurEnabledListener(java.util.function.Consumer<Boolean> c){}
@@ -141,7 +141,7 @@ public class Window{public static final int FEATURE_NO_TITLE=1;
  public Window(android.content.Context c){decor=new android.widget.FrameLayout(c);}
  public View getDecorView(){return decor;}public WindowManager.LayoutParams getAttributes(){return params;}
  public void setAttributes(WindowManager.LayoutParams p){}public void setBackgroundDrawable(Object d){}
- public void addFlags(int flags){}public void clearFlags(int flags){}public void setLayout(int w,int h){}public void setDimAmount(float value){}}
+ public void addFlags(int flags){params.flags|=flags;}public void clearFlags(int flags){}public void setLayout(int w,int h){}public void setDimAmount(float value){}}
 """,
     "android/app/Dialog.java": """package android.app;
 public class Dialog{
@@ -171,6 +171,7 @@ class Lab{
  static void open(android.app.Activity a,String screen,LabRecord record){}static void confirmAi(android.app.Activity a,LabRecord r,Runnable action){}
 }
 """,
+    "mi/tiktokmi/LabPanels.java": "package mi.tiktokmi;class LabPanels{static boolean showing;static boolean shown(android.app.Activity a){return showing;}static void changed(android.app.Activity a){}}",
     "mi/tiktokmi/LabActivity.java": "package mi.tiktokmi;class LabActivity extends android.app.Activity{}",
     "mi/tiktokmi/LabUi.java": """package mi.tiktokmi;
 class LabUi{static final int DARK=0,INK=0xFF111111;static int dp(android.content.Context c,float n){return Math.round(n);}
@@ -224,7 +225,18 @@ public class Test{
  static void seed(float x,float y,boolean normalized){LabConfig.values.putFloat("bubble_x",x).putFloat("bubble_y",y).putBoolean("bubble_position_v2",normalized);}
  public static void main(String[] args)throws Exception{
   String scenario=args[0];
-  if(scenario.equals("captions")){
+  if(scenario.equals("panels")){
+   LabRecord.captions=true;create(false,false,false);Object overlay=field(LabOverlay.class,"current");
+   LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
+   java.lang.reflect.Method toggle=LabOverlay.class.getDeclaredMethod("toggleMenu");toggle.setAccessible(true);toggle.invoke(overlay);
+   android.app.Dialog menu=(android.app.Dialog)field(overlay,"menu");
+   check((menu.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0,"menu leaves native video window focused");
+   View shield=(View)field(overlay,"menuShield");check(shield!=null&&shield.getParent()==host,"outside menu taps are owned by a shield rather than the video");
+   shield.performClick();check(field(overlay,"menu")==null&&field(overlay,"menuShield")==null&&shield.getParent()==null,"outside tap closes menu and removes shield");
+   LabPanels.showing=true;LabOverlay.panelsChanged(activity);check(ball.getVisibility()==View.GONE&&!window.isVisible(),"tool page hides bubble and floating captions");
+   check(LabConfig.values.getBoolean("auto_captions",true),"tool page does not change saved caption preference");
+   LabPanels.showing=false;LabOverlay.panelsChanged(activity);check(ball.getVisibility()==View.VISIBLE&&window.isVisible(),"closing tool restores original floating views");
+  }else if(scenario.equals("captions")){
    LabRecord.captions=true;create(false,false,false);
    Object overlay=field(LabOverlay.class,"current");
    LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
@@ -323,7 +335,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions"):
+            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions", "panels"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

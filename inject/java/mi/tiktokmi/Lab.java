@@ -28,14 +28,14 @@ final class Lab {
             if (enabled) LabSummaryWindow.restoreAfterReturn(a);
         } catch (RuntimeException ignored) { }
     }
-    static void paused(Activity a) { LabOverlay.detach(a); }
+    static void paused(Activity a) { LabInlineDialog.dismissAll(a); LabOverlay.detach(a); }
     static void accountChanged() {
         LabNativeLibrary.accountChanged();
         MAIN.post(() -> {
             LabPlayback.clear();Activity a=Watch.here();
             if(a!=null&&!(a instanceof LabActivity))LabPlayback.seed(a);
             LabOverlay.accountChanged();
-            if(a instanceof LabActivity)((LabActivity)a).accountChanged();
+            if(a!=null)LabPanels.accountChanged(a);
         });
     }
     static void refresh(Activity a) {
@@ -73,6 +73,10 @@ final class Lab {
     static void open(Activity a, String page, LabRecord record) {
         Intent intent = new Intent(a, LabActivity.class).putExtra("page", page).putExtra("mi_lab_navigation",NAVIGATION_TOKEN);
         if (record != null) intent.putExtra("scope", record.scope).putExtra("video_id", record.id);
+        if (LabPlayback.visible(a) || LabPanels.shown(a)) {
+            if (!LabPanels.open(a, intent)) LabUi.notice(a, "暂时无法打开，请返回视频后重试");
+            return;
+        }
         LabSummaryWindow.rememberForReturn(a);
         a.startActivity(intent);
     }
@@ -97,6 +101,7 @@ final class Lab {
     }
     static boolean anyBusy() { return LabJobs.anyBusy(); }
     static void openTikTok(Activity a) {
+        if (!(a instanceof LabActivity) && LabPanels.shown(a)) { LabPanels.close(a); return; }
         try {
             Intent intent=new Intent().setClassName(a.getPackageName(),"com.ss.android.ugc.aweme.main.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);

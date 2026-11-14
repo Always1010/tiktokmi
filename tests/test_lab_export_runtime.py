@@ -22,18 +22,19 @@ def method(source, signature):
 class LabExportRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_picker_result_survives_recreation_and_keeps_account_boundary(self):
-        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
+        source = (ROOT / "inject/java/mi/tiktokmi/LabPage.java").read_text()
         self.assertIn("restoreExportState(state);", method(source, "public void onCreate("))
-        self.assertIn("saveExportState(out);", method(source, "protected void onSaveInstanceState("))
+        self.assertIn("saveExportState(out);", method(source, "public void onSaveInstanceState("))
         methods = "\n".join(method(source, signature) for signature in (
             "private void saveExportState(", "private void restoreExportState(",
             "private static String safeId(", "private void export(",
-            "protected void onActivityResult(", "private String cueText(", "static String srtTime(",
+            "public void onActivityResult(", "private String cueText(", "static String srtTime(",
         ))
         activity = r'''package mi.tiktokmi;
 import android.app.Activity;import android.content.*;import android.net.Uri;import android.os.Bundle;
 import java.io.*;import java.nio.charset.StandardCharsets;import java.util.*;
 public class LabActivity extends Activity {
+ final LabActivity activity=this;
  static final int EXPORT_SRT=6213;String scope="one",pendingExportScope="",pendingExportId="",pendingExportMode="raw";
  boolean owns(LabRecord r){return r!=null&&scope.equals(r.scope)&&scope.equals(LabPlayback.scope());}
  void fail(String message){throw new AssertionError(message);}

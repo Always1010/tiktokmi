@@ -24,10 +24,12 @@ final class LabSummaryWindow {
         final java.lang.ref.WeakReference<Activity> owner;
         final LabRecord record;
         final boolean playback,visual;
+        final String location;
         boolean loading,posted;
         ReturnState(LabSummaryWindow window) {
             owner=new java.lang.ref.WeakReference<>(window.activity);record=window.record.copy();
             playback=window.playbackBound;visual=window.lastVisual;
+            location=LabPanels.location(window.activity);
         }
     }
     private final Activity activity;
@@ -67,11 +69,13 @@ final class LabSummaryWindow {
         if(a==null||r==null||a.isFinishing()||a.isDestroyed()||Watch.here()!=a||!r.scope.equals(LabPlayback.scope()))return;
         if(playback&&(!LabPlayback.visible(a)||!r.id.equals(LabPlayback.id())))return;
         if(!(a.getWindow().getDecorView() instanceof ViewGroup))return;
-        returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual);current=opened;
+        returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual);current=opened;LabPanels.changed(a);
         // A saved result from either mode is immediately readable without API setup.
         if(generate&&!hasSummary(r)&&!LabJobs.busy(r))opened.start(visual,false);
         opened.load();
     }
+    static boolean shown(Activity a) { return current != null && current.activity == a; }
+    static boolean back(Activity a) { if (!shown(a)) return false; current.closeManually(); return true; }
     static void dismiss(Activity owner) { if(current!=null&&(owner==null||current.activity==owner))current.close(); }
     static void accountChanged() { returning=null;dismiss(null); }
     static void playbackChanged() {
@@ -86,6 +90,8 @@ final class LabSummaryWindow {
         ReturnState saved=returning;if(saved==null)return;
         Activity original=saved.owner.get();
         if(original!=owner){if(original==null||!(owner instanceof LabActivity))returning=null;return;}
+        String location=LabPanels.location(owner);
+        if(!saved.location.equals(location)){if(!saved.location.isEmpty()&&location.isEmpty())returning=null;return;}
         if(!saved.record.scope.equals(LabPlayback.scope())||owner.isFinishing()||owner.isDestroyed()
                 ||(saved.playback&&!saved.record.id.equals(LabPlayback.id()))){returning=null;return;}
         if(Watch.here()!=owner)return;
@@ -107,7 +113,7 @@ final class LabSummaryWindow {
                 Activity restored=saved.owner.get();
                 if(restored==null||restored.isFinishing()||restored.isDestroyed()||!result.scope.equals(LabPlayback.scope())
                         ||(saved.playback&&!result.id.equals(LabPlayback.id()))){returning=null;return;}
-                if(Watch.here()!=restored||(saved.playback&&!LabPlayback.visible(restored)))return;
+                if(Watch.here()!=restored||!saved.location.equals(LabPanels.location(restored))||(saved.playback&&!LabPlayback.visible(restored)))return;
                 show(restored,result,saved.playback,saved.visual,false);
             });
         }))saved.loading=false;
@@ -121,7 +127,7 @@ final class LabSummaryWindow {
     private void close() {
         if(closed)return;closed=true;revision++;LabJobs.removeListener(listener);
         if(confirmation!=null){confirmation.dismiss();confirmation=null;}
-        if(current==this)current=null;
+        if(current==this)current=null;LabPanels.changed(activity);
         if(host.getParent() instanceof ViewGroup)((ViewGroup)host.getParent()).removeView(host);
     }
     private void closeManually() { returning=null;close(); }
@@ -182,7 +188,7 @@ final class LabSummaryWindow {
     }
     private void seek(long positionMs) {
         if(!valid()){LabUi.notice(activity,"视频或账号已切换，请重新打开总结");return;}
-        if(activity instanceof LabActivity){((LabActivity)activity).seekSummary(scope,id,positionMs);return;}
+        if(!playbackBound&&LabPanels.seekSummary(activity,scope,id,positionMs))return;
         if(!id.equals(LabPlayback.id())||!LabPlayback.visible(activity)){
             LabUi.notice(activity,"请先打开这条视频或在资料页使用离线播放");return;
         }

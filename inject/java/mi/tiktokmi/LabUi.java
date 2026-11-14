@@ -126,8 +126,8 @@ final class LabUi {
         return String.format(java.util.Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
     }
 
-    private static final class DialogBuilder extends AlertDialog.Builder {
-        DialogBuilder(Activity activity){super(new ContextThemeWrapper(activity,night(activity)?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert));}
+    private static final class DialogBuilder extends LabInlineDialog.Builder {
+        DialogBuilder(Activity activity){super(activity);}
         @Override public AlertDialog create(){
             AlertDialog dialog=super.create();
             dialog.setOnShowListener(ignored->{

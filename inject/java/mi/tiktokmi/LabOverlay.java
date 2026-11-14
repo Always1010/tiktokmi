@@ -30,6 +30,7 @@ final class LabOverlay {
     private final Runnable listener = this::jobsChanged;
     private final ViewTreeObserver.OnGlobalLayoutListener geometryListener = this::placeBubble;
     private Dialog menu;
+    private View menuShield;
     private android.widget.CheckBox screenshotOption;
     private java.util.function.Consumer<Boolean> blurListener;
     private String selectedKey = "";
@@ -72,6 +73,9 @@ final class LabOverlay {
         LabJobs.removeListener(old.listener);old.bubble.stop();old.closeMenu();old.subtitles.hide();LabSummaryWindow.dismiss(old.activity);
         if(old.host.getParent() instanceof ViewGroup)((ViewGroup)old.host.getParent()).removeView(old.host);
     }
+    static boolean menuShown(Activity a) { return current != null && current.activity == a && current.menu != null; }
+    static boolean back(Activity a) { if (!menuShown(a)) return false; current.closeMenu(); return true; }
+    static void panelsChanged(Activity a) { if (current != null && current.activity == a) current.update(); }
     static void accountChanged() {
         CAPTIONS.clear();
         LabSummaryWindow.accountChanged();
@@ -88,7 +92,7 @@ final class LabOverlay {
 
     private void update() {
         if(current!=this||activity.isFinishing())return;
-        boolean visible=Lab.enabled()&&LabPlayback.visible(activity);
+        boolean visible=Lab.enabled()&&!LabPanels.shown(activity)&&LabPlayback.visible(activity);
         bubble.setVisibility(visible?View.VISIBLE:View.GONE);
         bubble.working(visible&&LabJobs.anyBusy(LabPlayback.scope()));
         if(!visible){closeMenu();subtitles.hide();return;}
@@ -108,7 +112,7 @@ final class LabOverlay {
     }
     private void renderSubtitles() {
         boolean wanted=CAPTIONS.wanted(activity,selectedKey);
-        if(record==null||!record.scope.equals(LabPlayback.scope())||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||!LabPlayback.visible(activity)){subtitles.hide();return;}
+        if(record==null||!record.scope.equals(LabPlayback.scope())||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||(!LabPlayback.visible(activity)||LabPanels.shown(activity))){subtitles.hide();return;}
         subtitles.render(record,LabPlayback.position(),record.durationMs>0?record.durationMs:LabPlayback.duration(),LabPlayback.playing());
     }
     private void load() {
@@ -129,7 +133,8 @@ final class LabOverlay {
         })){loading=false;reload=true;}
     }
     private void toggleMenu() { if(menu==null)rebuildMenu();else closeMenu(); }
-    private void closeMenu() { Dialog open=menu;menu=null;screenshotOption=null;removeBlurListener();if(open!=null)open.dismiss();bubble.setContentDescription("打开 Mi 实验室"); }
+    private void removeMenuShield() { if(menuShield!=null){host.removeView(menuShield);menuShield=null;} }
+    private void closeMenu() { Dialog open=menu;menu=null;screenshotOption=null;removeBlurListener();removeMenuShield();if(open!=null){open.dismiss();LabPanels.changed(activity);}bubble.setContentDescription("打开 Mi 实验室"); }
     private void refreshMenuState() {
         if(menu==null||screenshotOption==null)return;
         if(!menuState.equals(menuState())){rebuildMenu();return;}
@@ -183,10 +188,13 @@ final class LabOverlay {
         scroll.setBackground(LabUi.background(activity,0,appearance.cornerRadiusDp*appearance.scale()));scroll.setClipToOutline(true);scroll.addView(grid);
         Dialog dialog=menu;
         if(dialog==null){
+            menuShield=new View(activity);menuShield.setClickable(true);menuShield.setOnClickListener(v->closeMenu());
+            host.addView(menuShield,new FrameLayout.LayoutParams(-1,-1));
             dialog=new Dialog(activity,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);dialog.setCanceledOnTouchOutside(true);
             Dialog opened=dialog;
-            dialog.setOnDismissListener(ignored->{if(menu==opened){menu=null;screenshotOption=null;removeBlurListener();}bubble.setContentDescription("打开 Mi 实验室");});
+            dialog.setOnDismissListener(ignored->{if(menu==opened){menu=null;screenshotOption=null;removeBlurListener();removeMenuShield();bubble.setContentDescription("打开 Mi 实验室");LabPanels.changed(activity);}});
             menu=dialog;
         }
         dialog.setContentView(scroll);Window window=dialog.getWindow();
@@ -206,7 +214,7 @@ final class LabOverlay {
         WindowManager.LayoutParams params=window.getAttributes();params.gravity=Gravity.TOP|Gravity.LEFT;
         params.x=Math.max(inset,Math.min(visible.width()-width-inset,location[0]-visible.left+(location[0]<visible.centerX()?bubble.getWidth()+inset:-width-inset)));
         params.y=Math.max(inset,Math.min(visible.height()-height-inset,location[1]-visible.top-LabUi.dp(activity,50)));
-        window.setAttributes(params);bubble.setContentDescription("收起 Mi 实验室");
+        window.setAttributes(params);bubble.setContentDescription("收起 Mi 实验室");LabPanels.changed(activity);
     }
     private static void tile(ArrayList<String> icons,ArrayList<String> labels,ArrayList<Runnable> actions,String icon,String label,Runnable action){
         icons.add(icon);labels.add(label);actions.add(action);

@@ -64,6 +64,7 @@ class LabRecord{String scope="account",id="video",summary="",visualSummary="",er
  String key(){return scope+":"+id;}LabRecord copy(){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.summary=summary;r.visualSummary=visualSummary;r.error=error;r.durationMs=durationMs;r.sentenceSourceHash=sentenceSourceHash;for(LabCue c:cues)r.cues.add(c==null?null:c.copy());for(LabCue c:sentenceCues)r.sentenceCues.add(c.copy());return r;}}'''
 SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"] = SUMMARY_DOUBLES["mi/tiktokmi/LabConfig.java"].replace(
     'boolean getBoolean(', 'String getString(String key,String fallback){Object v=data.get(key);return v instanceof String?(String)v:fallback;}boolean getBoolean(')
+SUMMARY_DOUBLES["mi/tiktokmi/LabPanels.java"] = "package mi.tiktokmi;class LabPanels{static String place=\"\";static String location(android.app.Activity a){return place;}static boolean shown(android.app.Activity a){return false;}static void changed(android.app.Activity a){}static boolean seekSummary(android.app.Activity a,String scope,String id,long p){if(!(a instanceof LabActivity))return false;((LabActivity)a).seekSummary(scope,id,p);return true;}}"
 SUMMARY_DOUBLES["mi/tiktokmi/LabActivity.java"] = '''package mi.tiktokmi;class LabActivity extends android.app.Activity{int seeks;String scope,id;long position;void seekSummary(String s,String i,long p){seeks++;scope=s;id=i;position=p;}}'''
 SUMMARY_DOUBLES["mi/tiktokmi/LabUi.java"] = '''package mi.tiktokmi;
 class LabUi{static int INK=0,MUTED=1,PINK=2;static int dp(android.content.Context c,float n){return Math.round(n);}static int paper(android.content.Context c){return 0;}
@@ -153,6 +154,12 @@ public class SummaryTest{
   check(window()==null,"return after video change discards reader");
   LabPlayback.video="video";LabJobs.running=false;LabSummaryWindow.showForRecord(a,LabStore.saved);LabSummaryWindow.rememberForReturn(a);LabSummaryWindow.dismiss(a);
   LabStore.saved=null;LabSummaryWindow.restoreAfterReturn(a);check(window()==null&&field(LabSummaryWindow.class,"returning")==null,"deleted record is never restored from pending snapshot");check(LabJobs.starts==1,"all restore paths avoid automatic API requests");
+ }else if(scenario.equals("panelReturn")){
+  LabStore.saved.summary="saved";LabPanels.place="library";LabSummaryWindow.showForRecord(a,LabStore.saved);
+  LabSummaryWindow.rememberForReturn(a);LabSummaryWindow.dismiss(a);LabPanels.place="api";
+  LabSummaryWindow.restoreAfterReturn(a);check(window()==null,"record summary waits until its library page returns");
+  LabPanels.place="library";LabSummaryWindow.restoreAfterReturn(a);check(window()!=null,"returning from inline API editor restores the library summary");
+  LabSummaryWindow.rememberForReturn(a);LabSummaryWindow.dismiss(a);LabPanels.place="";LabSummaryWindow.restoreAfterReturn(a);check(window()==null,"leaving the library cannot restore its record summary over an unrelated video");
  }else if(scenario.equals("timeLinks")){
   LabRecord r=timed();r.durationMs=3670000;r.cues.add(new LabCue(3,3665500,3666000,"Hour.","时。"));
   r.cues.add(new LabCue(4,r.durationMs,r.durationMs+1000,"Past end.","结束。"));r.cues.add(null);r.cues.add(new LabCue(5,-1,2000,"Invalid.",""));
@@ -220,7 +227,7 @@ class LabSummaryWindowRuntimeTest(unittest.TestCase):
                 path.write_text(source)
             compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("cache", "generation", "rejection", "stale", "accountConfirm", "readRetry", "return", "timeLinks", "timeTouch", "timeOwner", "recordLinks"):
+            for scenario in ("cache", "generation", "rejection", "stale", "accountConfirm", "readRetry", "return", "panelReturn", "timeLinks", "timeTouch", "timeOwner", "recordLinks"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.SummaryTest", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

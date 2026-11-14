@@ -1518,18 +1518,16 @@ for anchor in ("LX/0TFu;", "LX/0TVv;"):
 STARTER = "Landroidx/activity/ComponentActivity;"
 START_LABEL = "native start"
 START_ROUTE = "Lmi/tiktokmi/Launcher;->route(Landroid/content/Intent;)V"
+LAB_ROOT_ACTIVITY = "LX/1AV8;"
+# The native root delegate can consume Back before ComponentActivity sees it.
+LAB_BACK_ROUTE = "Lmi/tiktokmi/LabPanels;->back(Landroid/app/Activity;)Z"
 
 
 def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
     """Show the mod every screen TikTok is about to start."""
     counts: Dict[str, int] = {}
-    if dex is not None and not defines(dex, STARTER):
+    if dex is not None and not (defines(dex, STARTER) or defines(dex, LAB_ROOT_ACTIVITY)):
         return counts
-    path = os.path.join(root, *STARTER[1:-1].split("/")) + ".smali"
-    if not os.path.exists(path):
-        return counts
-    with open(path, encoding="utf-8") as handle:
-        text = handle.read()
 
     def shown(match):
         head, body = match.group(1), match.group(2)
@@ -1550,12 +1548,48 @@ def rewrite_starts(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
         rows[at:at] = ["    invoke-static {p1}, %s\n" % START_ROUTE]
         return head + "\n".join(rows)
 
-    changed = re.sub(
-        r"(?ms)^(\.method public startActivityForResult\(Landroid/content/Intent;I(?:Landroid/os/Bundle;)?\)V\n)(.*?^\.end method)",
-        shown, text)
-    if changed != text:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(changed)
+    def lab_back(match):
+        body = match.group(0)
+        if LAB_BACK_ROUTE in body:
+            counts["native laboratory back"] = counts.get("native laboratory back", 0) + 1
+            return body
+        registers = re.search(r"(?m)^\s*\.(registers|locals) (\d+)\s*$", body)
+        if not registers or int(registers[2]) < (2 if registers[1] == "registers" else 1):
+            raise RuntimeError("Native laboratory back callback has no scratch register")
+        # v0 is a local in this parameterless instance method; annotations stay on the method.
+        rows = body.splitlines(keepends=True)
+        inside = False
+        for at in range(1, len(rows)):
+            word = rows[at].strip()
+            if inside:
+                inside = not word.startswith(".end annotation")
+            elif word.startswith(".annotation"):
+                inside = True
+            elif word and not word.startswith((".registers", ".locals", ".prologue", ".line", ".param", ".end param")):
+                break
+        rows[at:at] = ["    invoke-static {p0}, " + LAB_BACK_ROUTE + "\n",
+                       "    move-result v0\n",
+                       "    if-eqz v0, :mi_lab_native_back\n",
+                       "    return-void\n",
+                       "    :mi_lab_native_back\n"]
+        counts["native laboratory back"] = counts.get("native laboratory back", 0) + 1
+        return "".join(rows)
+
+    for owner in (STARTER, LAB_ROOT_ACTIVITY):
+        path = _class_file(root, owner)
+        if not path:
+            continue
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        changed = text
+        if owner == STARTER:
+            changed = re.sub(
+                r"(?ms)^(\.method public startActivityForResult\(Landroid/content/Intent;I(?:Landroid/os/Bundle;)?\)V\n)(.*?^\.end method)",
+                shown, changed)
+        changed = re.sub(r"(?ms)^\.method public onBackPressed\(\)V\n.*?^\.end method", lab_back, changed)
+        if changed != text:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(changed)
     return counts
 
 
@@ -2143,7 +2177,7 @@ def interesting(dex: bytes, literals: Optional[Dict[str, str]] = None) -> bool:
         if ("L%s;" % class_name).encode() in dex:
             return True
     if (defines(dex, PLAYER_CONFIG) or defines(dex, SETTINGS_ROWS) or defines(dex, SETTINGS_GROUP)
-            or defines(dex, STARTER)):
+            or defines(dex, STARTER) or defines(dex, LAB_ROOT_ACTIVITY)):
         return True
     if opens_the_menu(dex) or defines(dex, URL_DISPATCHER):
         return True
@@ -2294,6 +2328,7 @@ def rewrite_targets() -> List[str]:
                for method, boxed, _unbox, _wide in FLAG_ANSWERS.values())
     out.append(HDR_QUESTION)
     out.append(START_ROUTE)
+    out.append(LAB_BACK_ROUTE)
     out.extend(["%s->title()Ljava/lang/String;" % SETTINGS_CELL,
                 "%s->again(Ljava/lang/Object;ZZI)Ljava/lang/Object;" % SETTINGS_CELL,
                 "%s->draw(ZLjava/lang/Object;)Z" % SETTINGS_CELL])

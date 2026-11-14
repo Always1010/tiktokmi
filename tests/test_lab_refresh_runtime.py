@@ -13,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class LabRefreshRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_refresh_bursts_rejection_navigation_and_deleted_records(self):
-        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
+        source = (ROOT / "inject/java/mi/tiktokmi/LabPage.java").read_text()
         methods = "\n".join(method(source, signature) for signature in (
             "private boolean active(", "private boolean beginLoad(", "private void finishLoad(",
             "private void loadLibrary(", "private void libraryLoadError(", "private void loadRecord(",
@@ -22,6 +22,7 @@ class LabRefreshRuntimeTest(unittest.TestCase):
         ))
         activity = '''package mi.tiktokmi;import android.content.*;import java.util.*;import java.io.*;
 public class LabActivity extends Context{
+ final LabActivity activity=this;
  String page="library",scope="one",recordId="",answer="";int generation,paints,apiChecks;boolean resumed=true,loading,reloadPending,recordBuilt,autoSummary,waitingForSubtitles,visual;
  LabRecord record;File playerFile;List<LabRecord> records=new ArrayList<>();Set<String> offline=new LinkedHashSet<>();
  List<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();Box cards=new Box();LabLibraryPlayer libraryPlayer;
@@ -95,12 +96,13 @@ public class LabActivity extends Context{
 
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_library_generation_details_use_selected_record_and_reject_stale_callbacks(self):
-        source = (ROOT / "inject/java/mi/tiktokmi/LabActivity.java").read_text()
+        source = (ROOT / "inject/java/mi/tiktokmi/LabPage.java").read_text()
         methods = "\n".join(method(source, signature) for signature in (
             "private void showAiDetails()", "private void showAiDetails(LabRecord", "private boolean active(", "private boolean owns(",
         ))
         harness = r'''package mi.tiktokmi;import android.widget.*;
 public class LabActivity {
+ final LabActivity activity=this;
  String scope="one";int generation,shown,history;boolean visual;LabRecord record;TextView question;LabUi.Dialog dialog,recordDialog;
  boolean isFinishing(){return false;}boolean isDestroyed(){return false;}Object getApplicationContext(){return this;}int dp(int n){return n;}
  void showRecordDialog(LabUi.Dialog d){dialog=d;recordDialog=d;shown++;}void showAiHistory(LabRecord r,boolean summaries,int offset){history++;}
