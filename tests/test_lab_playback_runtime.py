@@ -9,7 +9,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 DOUBLES = {
-    "mi/tiktokmi/LabNativeLibrary.java": "package mi.tiktokmi;class LabNativeLibrary{static void progress(Object controller,String id){}}",
+    "mi/tiktokmi/LabNativeLibrary.java": "package mi.tiktokmi;class LabNativeLibrary{static android.app.Activity host;static int progressEvents;static boolean owns(android.app.Activity a){return a!=null&&a==host;}static void progress(Object controller,String id){progressEvents++;}}",
     "android/content/Context.java": "package android.content;public class Context{}",
     "android/graphics/Rect.java": "package android.graphics;public class Rect{public int left,top,right=400,bottom=800;public int width(){return right-left;}public int height(){return bottom-top;}public int centerX(){return (left+right)/2;}public int centerY(){return (top+bottom)/2;}public boolean contains(int x,int y){return left<=x&&x<right&&top<=y&&y<bottom;}}",
     "android/view/View.java": """package android.view;public class View{public View root=this;public boolean shown=true,attached=true,visible=true;public int x,y,screenX,screenY,width=400,height=800;public boolean isShown(){return shown;}public boolean isAttachedToWindow(){return attached;}public View getRootView(){return root;}public boolean getGlobalVisibleRect(android.graphics.Rect r){r.left=Math.max(0,x);r.top=Math.max(0,y);r.right=Math.min(400,x+width);r.bottom=Math.min(800,y+height);return visible&&r.width()>0&&r.height()>0;}public void getWindowVisibleDisplayFrame(android.graphics.Rect r){r.left=root.screenX;r.top=root.screenY;r.right=r.left+400;r.bottom=r.top+800;}public void getLocationOnScreen(int[] at){at[0]=root.screenX+x;at[1]=root.screenY+y;}public int getWidth(){return width;}public int getHeight(){return height;}}""",
@@ -79,6 +79,11 @@ public class Test {
  static void observations(){
   Lab.active=false;VideoActions.current=A;LabPlayback.selected(new Holder(cell),A);LabPlayback.event(owner,"a",true);LabPlayback.paused(owner,"a");
   check(LabPlayback.id().isEmpty()&&LabOverlay.changes==0,"disabled lab ignores all player observations");
+  LabNativeLibrary.host=activity;Watch.current=activity;cell.root=activity.getWindow().getDecorView();
+  LabPlayback.selected(new Holder(cell),A);LabPlayback.event(owner,"a",true);
+  check(LabNativeLibrary.progressEvents==1&&LabPlayback.matches(activity,"a"),"an explicitly opened library player reports readiness with the laboratory disabled");
+  LabPlayback.paused(owner,"a");
+  LabNativeLibrary.host=null;LabPlayback.clear();LabOverlay.changes=0;
   Lab.active=true;VideoActions.visible.put(activity,A);LabPlayback.seed(activity);
   check(LabPlayback.id().equals("a")&&LabPlayback.visible(activity),"enabling on an already paused visible video seeds the floating entry without a playback callback");
   LabPlayback.clear();VideoActions.visible.clear();

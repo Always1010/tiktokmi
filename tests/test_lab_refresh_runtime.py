@@ -51,7 +51,7 @@ public class LabActivity extends Context{
   Lab.accept=false;a.loadRecord(false);check(!a.loading,"rejected record load is retryable");Lab.accept=true;
   LabStore.missing=true;a.loadRecord(false);Lab.one();check(a.page.equals("library")&&a.record==null&&a.loading,"deleted record discards stale actions and begins library load");Lab.one();check(!a.loading,"old record completion cannot clear the new library request");LabStore.missing=false;
   LabStore.fail=true;a.loadLibrary();Lab.one();check(!a.loading,"disk read failure releases loading state");LabStore.fail=false;
-  a.loadLibrary();a.filter="history";a.build();int beforeHistory=a.paints;Lab.one();check(a.paints==beforeHistory&&a.loading,"old all-results callback cannot paint or unlock history filter");Lab.one();check(LabStore.histories==1&&a.records.size()==1&&!a.loading,"history filter reads generation order through its own store index");
+  a.loadLibrary();a.filter="history";a.build();int beforeHistory=a.paints;Lab.one();check(a.paints==beforeHistory&&a.loading,"old all-results callback cannot paint or unlock history filter");Lab.one();check(LabStore.histories==0&&a.records.isEmpty()&&!a.loading,"legacy history uses the same complete library without its old index");
   a.filter="all";a.build();Lab.one();check(a.records.isEmpty(),"all filter returns to the complete library query");
   LabRecord selected=new LabRecord();a.edit(selected,r->{} ,"saved");LabPlayback.owner="two";Lab.one();check(LabStore.writes==0,"account switch rejects a queued edit before storage mutation");
   LabPlayback.owner="one";a.edit(selected,r->{},"saved");Lab.one();check(LabStore.writes==1,"valid edit writes once");while(!Lab.queue.isEmpty())Lab.one();
@@ -74,7 +74,7 @@ public class LabActivity extends Context{
             "android/content/Context.java": 'package android.content;public class Context{public Context getApplicationContext(){return this;}}',
             "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{String scope="one",id="video",error="",summary="",visualSummary="";boolean sentenceTranslationPending;LabRecord copy(){return this;}boolean bilingualComplete(){return true;}}',
             "mi/tiktokmi/LabStore.java": '''package mi.tiktokmi;import java.util.*;import java.io.*;import android.content.*;class LabStore{
- static boolean missing,fail;static int writes,histories;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static void update(Context c,String owner,String id,Editor e){writes++;}
+ static boolean missing,fail;static int writes,histories;static LabRecord saved=new LabRecord();interface Editor{void apply(LabRecord r);}static LabRecord updateIfPresent(Context c,String owner,String id,Editor e){writes++;return saved;}
  static List<LabRecord> history(Context c,String owner){histories++;return java.util.Collections.singletonList(saved);}
  static List<LabRecord> list(Context c,String owner){if(fail)throw new IllegalStateException();return new ArrayList<>();}
  static LabRecord get(Context c,String owner,String id){return missing?null:saved;}static boolean offline(Context c,LabRecord r){return false;}static File video(Context c,LabRecord r){return null;}}''',

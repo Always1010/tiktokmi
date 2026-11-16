@@ -60,6 +60,10 @@ final class Text {
     static final String SEEK_FORWARD=pick("Вперёд на выбранный шаг","Уперед на вибраний крок","Seek forward one step");
     static final String SEEK_SMOOTH=pick("Плавно назад","Плавно назад","Smooth rewind");
     static final String SEEK_STEP=pick("Шаг перемотки, секунды","Крок перемотування, секунди","Seek step, seconds");
+    static final String DOUBLE_TAP_SEEK="zh".equals(language()) ? "双击两侧快进／快退" : pick("Перемотка двойным касанием","Перемотування подвійним дотиком","Double-tap sides to seek");
+    static final String DOUBLE_TAP_SEEK_NOTE="zh".equals(language()) ? "双击视频左侧三分之一区域快退，右侧三分之一区域快进；中间保留原有操作。开启后两侧双击不再点赞；1 秒内继续点击同侧，每次再跳一个步长。" : pick("Двойное касание левой трети видео — назад, правой — вперёд. В центре всё как прежде; по краям перемотка заменяет лайк. Ещё касание той же стороны в течение секунды — ещё один шаг.","Подвійний дотик лівої третини відео — назад, правої — вперед. Центр без змін; по краях перемотування замінює вподобання. Ще дотик тієї ж сторони протягом секунди — ще один крок.","Double-tap the left third to rewind or the right third to fast-forward. The centre keeps its usual action; side double taps replace likes. Keep tapping the same side within one second to add a step per tap.");
+    static final String DOUBLE_TAP_SECONDS="zh".equals(language()) ? "每次快进／快退秒数" : pick("Секунд за двойное касание","Секунд за подвійний дотик","Seconds per double tap");
+    static final String SEEK_SECONDS_UNIT="zh".equals(language()) ? " 秒" : pick(" с"," с"," s");
     static final String REVERSE_SPEED=pick("Скорость перемотки назад","Швидкість перемотування назад","Rewind rate");
     static final String BLOCK_AUTHOR=pick("Не предлагать этого автора","Не пропонувати цього автора","Hide this author");
     static final String BLOCK_LIMIT=pick("В списке уже 50 авторов","У списку вже 50 авторів","The list already contains 50 authors");

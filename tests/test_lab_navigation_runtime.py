@@ -29,6 +29,7 @@ class LabAiSettings {boolean blocked;boolean confirmLeave(Runnable leave){return
 public class LabActivity extends Activity {
  final LabActivity activity=this;
  String query="",tag="",libraryAnchor="";int libraryTop;Object libraryView;
+ boolean managing,deleting;Set<String> selectedRecords=new HashSet<>();
  String filter="all",page="library",recordId="",detailTab="subtitles",scope="one";boolean visual,autoSummary,waitingForSubtitles,descriptionExpanded,startAfterSeek;int savedPosition;
  Field question=new Field();LabApiSettings apiEditor;LabAiSettings aiEditor;ArrayList<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();
  List<LabRecord> visibleRecords=new ArrayList<>();LabRecord record;int opens;long nativePosition;void openNative(LabRecord r,long position){opens++;nativePosition=position;}boolean destroyed;boolean isFinishing(){return false;}boolean isDestroyed(){return destroyed;}
@@ -59,7 +60,7 @@ public class LabActivity extends Activity {
   check(safePage("history").equals("library"),"legacy history route uses library");
   check(safePage("watch").equals("library"),"old custom playback state restores safely to library");
   LabActivity history=new LabActivity();history.navigate("history","",false);history.navigate("detail","video",false);history.onBackPressed();
-  check(history.page.equals("library")&&history.filter.equals("history"),"history detail returns to the same library filter");history.onBackPressed();check(history.finished,"history filter does not add a duplicate library back stack entry");
+  check(history.page.equals("library")&&history.filter.equals("all"),"legacy history detail returns to the unified complete library");history.onBackPressed();check(history.finished,"history filter does not add a duplicate library back stack entry");
   LabActivity saved=new LabActivity();saved.query="old search";saved.tag="old tag";saved.filter="history";saved.libraryAnchor="old";saved.libraryTop=100;
   saved.navigate("offline","",false);
   check(saved.page.equals("library")&&saved.filter.equals("offline")&&saved.query.isEmpty()&&saved.tag.isEmpty()&&saved.libraryAnchor.isEmpty()&&saved.libraryTop==0,"offline route clears hidden filters and scrolls to the saved files");

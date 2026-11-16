@@ -175,5 +175,43 @@ public class Library extends GridView {
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
+    def test_management_deletes_only_confirmed_visible_records_and_preserves_failures(self):
+        source = (ROOT / 'inject/java/mi/tiktokmi/LabPage.java').read_text()
+        methods = '\n'.join(method(source, name) for name in ('private void removeSelected(', 'private void deleteSelection(', 'private boolean active(', 'private boolean owns(', 'private boolean browsing('))
+        harness = r'''package mi.tiktokmi;
+import java.util.*;
+class Context{}
+class LabRecord{String scope="one",id;LabRecord(String s){id=s;}LabRecord copy(){return new LabRecord(id);}}
+class LabPlayback{static String owner="one";static String scope(){return owner;}}
+class LabJobs{static Set<String> running=new HashSet<>();static boolean busy(LabRecord r){return running.contains(r.id);}}
+class LabStore{static Set<String> deleted=new LinkedHashSet<>(),files=new LinkedHashSet<>();static void delete(Context c,String s,String id){if(id.equals("bad"))throw new IllegalStateException();deleted.add(id);}static void removeVideo(Context c,LabRecord r){files.add(r.id);}}
+class LabNativeLibrary{static Set<String> removed;static void recordsRemoved(String owner,Set<String> ids){removed=ids;}}
+class Lab{static boolean accept=true;static Queue<Runnable> tasks=new ArrayDeque<>();static Main MAIN=new Main();static boolean enqueue(Runnable r){if(!accept)return false;tasks.add(r);return true;}static class Main{Queue<Runnable> tasks=new ArrayDeque<>();void post(Runnable r){tasks.add(r);}void drain(){while(!tasks.isEmpty())tasks.remove().run();}}}
+class LabUi{interface Click{void run(Object d,int w);}static String message="",title="";static Dialog open;static void notice(Object a,String s){message=s;}static Dialog dialog(Object a,String s){title=s;return new Dialog();}static class Dialog{Click positive;Dialog setMessage(String s){return this;}Dialog setPositiveButton(String s,Click c){positive=c;return this;}Dialog setNegativeButton(String s,Click c){return this;}}}
+public class Management extends Context{
+ final Management activity=this;String scope="one",page="library";int generation;long managementOperation;boolean managing=true,deleting,dead;Set<String> selectedRecords=new LinkedHashSet<>();List<LabRecord> visibleRecords=new ArrayList<>();
+ boolean isFinishing(){return false;}boolean isDestroyed(){return dead;}Context getApplicationContext(){return this;}void paintCards(){}void reload(){}void showRecordDialog(LabUi.Dialog d){LabUi.open=d;}
+''' + methods + r'''
+ static void check(boolean v,String s){if(!v)throw new AssertionError(s);}
+ static Management rows(String... ids){Management m=new Management();for(String id:ids){m.visibleRecords.add(new LabRecord(id));m.selectedRecords.add(id);}return m;}
+ public static void main(String[] args){
+  Management m=rows("good","busy","bad");m.selectedRecords.add("hidden");LabJobs.running.add("busy");m.removeSelected(true);check(LabUi.title.contains("3"),"confirmation freezes only selected visible rows");check(LabStore.deleted.isEmpty(),"opening confirmation cannot delete anything");
+  LabUi.open.positive.run(null,0);check(m.deleting&&Lab.tasks.size()==1,"accepted deletion has one background operation");m.removeSelected(true);check(Lab.tasks.size()==1,"repeat click cannot enqueue another delete");
+  m.visibleRecords.clear();m.visibleRecords.add(new LabRecord("other"));Lab.tasks.remove().run();Lab.MAIN.drain();check(LabStore.deleted.equals(Collections.singleton("good")),"frozen selection survives filter changes; hidden and busy rows are untouched");check(!m.deleting&&!m.selectedRecords.contains("good")&&m.selectedRecords.contains("bad")&&m.selectedRecords.contains("busy"),"failed and running rows remain retryable");check(LabUi.message.contains("已删除 1")&&LabUi.message.contains("已跳过")&&LabUi.message.contains("失败"),"partial success is reported accurately");
+  Management files=rows("offline");files.removeSelected(false);LabUi.open.positive.run(null,0);Lab.tasks.remove().run();Lab.MAIN.drain();check(LabStore.files.contains("offline")&&!LabStore.deleted.contains("offline"),"offline-only removal preserves record");
+  Management stale=rows("stale");stale.removeSelected(true);LabPlayback.owner="two";LabUi.open.positive.run(null,0);check(Lab.tasks.isEmpty(),"account switch invalidates confirmation");LabPlayback.owner="one";
+  stale.removeSelected(true);LabUi.open.positive.run(null,0);LabPlayback.owner="two";Lab.tasks.remove().run();Lab.MAIN.drain();check(!LabStore.deleted.contains("stale"),"queued mutation stops after account switch");LabPlayback.owner="one";
+  Management rejected=rows("retry");Lab.accept=false;rejected.removeSelected(true);LabUi.open.positive.run(null,0);check(!rejected.deleting&&LabUi.message.contains("重试"),"queue rejection releases pending state");
+ }
+}'''
+        with tempfile.TemporaryDirectory() as directory:
+            file = pathlib.Path(directory) / 'Management.java'
+            file.write_text(harness)
+            run = subprocess.run(['javac', '-encoding', 'UTF-8', '-d', directory, str(file)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            run = subprocess.run(['java', '-cp', directory, 'mi.tiktokmi.Management'], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

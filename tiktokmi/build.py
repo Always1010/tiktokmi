@@ -850,7 +850,7 @@ class Build:
         feature_hits[dexpatch.START_LABEL]=0
         feature_hits["native laboratory back"]=0
         feature_hits["native laboratory back keys"]=0
-        for feature in ("native library model", "native library feed", "native library local source"):
+        for feature in ("native library model", "native library feed", "native library local source", "native library lifecycle"):
             feature_hits[feature]=0
         feature_hits["native missing string"]=0
         feature_hits[dexpatch.SETTINGS_LABEL]=0
@@ -860,6 +860,7 @@ class Build:
         feature_hits["native card corners"]=0
         feature_hits["native right-area slots"]=0
         feature_hits["native player resume"]=0
+        feature_hits[dexpatch.DOUBLE_TAP_LABEL]=0
         feature_hits["native offline choices"]=0
         feature_hits["native offline row"]=0
         feature_hits["native offline count accepted"]=0
@@ -898,7 +899,7 @@ class Build:
             feature_hits[dexpatch.START_LABEL] += counts.get(dexpatch.START_LABEL,0)
             feature_hits["native laboratory back"] += counts.get("native laboratory back",0)
             feature_hits["native laboratory back keys"] += counts.get("native laboratory back keys",0)
-            for feature in ("native library model", "native library feed", "native library local source"):
+            for feature in ("native library model", "native library feed", "native library local source", "native library lifecycle"):
                 feature_hits[feature] += counts.get(feature,0)
             feature_hits["native missing string"] += sum(v for key,v in counts.items() if "getString" in key and ("0TFu" in key or "0TVv" in key))
             feature_hits[dexpatch.SETTINGS_LABEL] += counts.get(dexpatch.SETTINGS_LABEL,0)
@@ -910,6 +911,7 @@ class Build:
             feature_hits["native card corners"] += counts.get("native card corners",0)
             feature_hits["native right-area slots"] += counts.get("native right-area slots",0)
             feature_hits["native player resume"] += counts.get("native player resume",0)
+            feature_hits[dexpatch.DOUBLE_TAP_LABEL] += counts.get(dexpatch.DOUBLE_TAP_LABEL,0)
             feature_hits["native offline choices"] += counts.get("native offline choices",0)
             feature_hits["native offline row"] += counts.get("native offline row",0)
             feature_hits["native offline count accepted"] += counts.get("native offline count accepted",0)

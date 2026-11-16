@@ -1135,8 +1135,11 @@ final class ChatFolders {
         if (base == null) return;
         window.setCallback((Window.Callback) Proxy.newProxyInstance(base.getClass().getClassLoader(),
                 new Class<?>[] {Window.Callback.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("onWindowFocusChanged") && args != null && args.length == 1
+                            && Boolean.FALSE.equals(args[0])) DoubleTapSeek.cancel();
                     if (method.getName().equals("dispatchTouchEvent") && args != null && args.length == 1
                             && args[0] instanceof MotionEvent) {
+                        if (DoubleTapSeek.onTouch(activity, (MotionEvent) args[0], base)) return true;
                         try {
                             touched(activity, (MotionEvent) args[0]);
                         } catch (Throwable ignored) {

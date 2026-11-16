@@ -979,6 +979,14 @@ def rewrite_anchored(root: str) -> Dict[str, int]:
             if "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration or "Lcom/ss/android/ugc/aweme/feed/model/Video;" in declaration:
                 factory = "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration
                 if factory:
+                    def library_destroy(match):
+                        body = match.group(0)
+                        bridge = "Lmi/tiktokmi/LabNativeLibrary;->pageDestroyed(Ljava/lang/Object;)V"
+                        if bridge not in body:
+                            body = re.sub(r"(?m)^    \.registers [0-9]+", lambda m: m[0] + "\n    invoke-static/range {p0 .. p0}, " + bridge + "\n", body, count=1)
+                        counts["native library lifecycle"] = 1
+                        return body
+                    text = re.sub(r"(?ms)^\.method public onDestroyView\(\)V\n.*?^\.end method", library_destroy, text)
                     model_route = "Lmi/tiktokmi/LabNativeLibrary;->model(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
                     if model_route in text:
                         counts["native library model"] = 1
@@ -1849,6 +1857,7 @@ def rewrite_settings_row(root: str, dex: Optional[bytes] = None) -> Dict[str, in
 
 def carries_an_anchor(dex: bytes) -> bool:
     return (any(anchor.encode() in dex for anchor, *_rest in ANCHORED_SOURCES)
+            or defines(dex, DOUBLE_TAP_CLASS)
             or defines(dex, "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;")
             or defines(dex, "Lcom/ss/android/ugc/aweme/feed/model/Video;")
             or defines(dex, BACKGROUND_MODE_CLASS)
@@ -1877,6 +1886,41 @@ def carries_an_anchor(dex: bytes) -> bool:
             or PLAYER_CONTROLLER.encode() in dex
             or any(owner.encode() in dex for owner in (REPOST_CLASS,AVATAR_CLASS,PROFILE_CONTAINER,PUSH_GUIDE)+MESSAGE_CLASSES)
             or SPEED_TOUCH_CLASS.encode() in dex or SPEED_EDGE_CLASS.encode() in dex)
+
+
+DOUBLE_TAP_CLASS = "Lcom/ss/android/ugc/feed/platform/panel/digg/DiggPanelComponent;"
+DOUBLE_TAP_LABEL = "native double tap seek"
+DOUBLE_TAP_TARGET = "Lmi/tiktokmi/DoubleTapSeek;->onDoubleTap(Ljava/lang/Object;Landroid/view/MotionEvent;)Z"
+
+
+def rewrite_double_tap_seek(root: str) -> Dict[str, int]:
+    """Offer a confirmed feed double tap to seeking before the native like."""
+    path = os.path.join(root, *DOUBLE_TAP_CLASS[1:-1].split("/")) + ".smali"
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    signature = ".method public final handleDoubleClick(Landroid/view/MotionEvent;)V\n"
+    start = text.find(signature)
+    end = text.find(".end method", start)
+    if start < 0 or end < 0:
+        raise RuntimeError("TikTok feed double-tap callback has changed")
+    method = text[start:end]
+    if DOUBLE_TAP_TARGET in method:
+        return {DOUBLE_TAP_LABEL: 1}
+    registers = re.search(r"(?m)^    \.registers (\d+)\n", method)
+    if not registers or int(registers.group(1)) < 3:
+        raise RuntimeError("TikTok feed double-tap registers have changed")
+    hook = ("\n    invoke-static/range {p0 .. p1}, " + DOUBLE_TAP_TARGET + "\n"
+            "    move-result v0\n"
+            "    if-eqz v0, :mi_double_tap_continue\n"
+            "    return-void\n"
+            "    :mi_double_tap_continue\n")
+    at = registers.end()
+    method = method[:at] + hook + method[at:]
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text[:start] + method + text[end:])
+    return {DOUBLE_TAP_LABEL: 1}
 
 
 def rewrite_speed_touch(root: str) -> Dict[str, int]:
@@ -2335,6 +2379,7 @@ def rewrite_targets() -> List[str]:
     out.extend(["Lmi/tiktokmi/OfflineComments;->closed(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->nativeTask(Ljava/lang/String;)Ljava/lang/Object;", "Lmi/tiktokmi/OfflineComments;->nativeObservable(Ljava/lang/String;)Ljava/lang/Object;"])
     out.extend(["Lmi/tiktokmi/OfflineChoices;->counts(Ljava/util/List;)Ljava/util/List;", "Lmi/tiktokmi/OfflineChoices;->row(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "Lmi/tiktokmi/OfflineChoices;->validCount(Ljava/util/List;Ljava/lang/Object;)Z", "Lmi/tiktokmi/OfflineChoices;->legacy(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->cached(Ljava/lang/Object;Ljava/lang/String;)V", "Lmi/tiktokmi/OfflineComments;->content(Ljava/lang/Object;)V", "Lmi/tiktokmi/OfflineComments;->bottom(Landroid/view/View;)Landroid/view/View;"])
     out.append(SPEED_TOUCH_TARGET)
+    out.append(DOUBLE_TAP_TARGET)
     out.extend(["%s->title()Ljava/lang/String;" % LITE_MENU, "%s->tapped()Ljava/lang/Object;" % LITE_MENU])
     out.append(LITE_NET_ASK)
     out.append(COMMENTS+"->mark(Landroid/view/View;)V")
@@ -2354,6 +2399,7 @@ def rewrite_targets() -> List[str]:
     out.append(LAB_BACK_ROUTE)
     out.append(LAB_KEY_ROUTE)
     out.append("Lmi/tiktokmi/LabNativeLibrary;->model(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+    out.append("Lmi/tiktokmi/LabNativeLibrary;->pageDestroyed(Ljava/lang/Object;)V")
     out.extend(["%s->title()Ljava/lang/String;" % SETTINGS_CELL,
                 "%s->again(Ljava/lang/Object;ZZI)Ljava/lang/Object;" % SETTINGS_CELL,
                 "%s->draw(ZLjava/lang/Object;)Z" % SETTINGS_CELL])
@@ -2532,6 +2578,7 @@ def rewrite_everything(root: str, literals: Optional[Dict[str, str]] = None,
     counts.update(rewrite_anchored(root))
     counts.update(rewrite_accent(root))
     counts.update(rewrite_speed_touch(root))
+    counts.update(rewrite_double_tap_seek(root))
     if dex is None or draws_the_loader(dex):
         counts.update(rewrite_loading(root))
     counts.update(rewrite_cards(root))

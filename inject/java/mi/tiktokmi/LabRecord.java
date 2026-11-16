@@ -49,7 +49,8 @@ final class LabRecord {
         if (visual) { visualSummary = text; visualGeneration = generation; }
         else { summary = text; summaryGeneration = generation; }
     }
-    long durationMs, createdAt, updatedAt;
+    long durationMs, createdAt, updatedAt, activityAt;
+    long storageRevision;
     boolean favorite, transcriptionComplete;
     String timing = "chunks";
 
@@ -86,7 +87,8 @@ final class LabRecord {
         r.summary = clean(summary); r.visualSummary = clean(visualSummary); r.mediaHash = clean(mediaHash);
         r.error = clean(error); r.timing = clean(timing); r.asrModel = clean(asrModel);
         r.summaryGeneration = clean(summaryGeneration); r.visualGeneration = clean(visualGeneration); r.lastGeneration = clean(lastGeneration);
-        r.durationMs = durationMs; r.createdAt = createdAt; r.updatedAt = updatedAt;
+        r.durationMs = durationMs; r.createdAt = createdAt; r.updatedAt = updatedAt; r.activityAt = activityAt;
+        r.storageRevision = storageRevision;
         r.favorite = favorite; r.transcriptionComplete = transcriptionComplete;
         if (sources != null) for (String source : sources) if (source != null) r.sources.add(source);
         if (tags != null) for (String tag : tags) if (tag != null) r.tags.add(tag);
@@ -111,7 +113,7 @@ final class LabRecord {
             .put("visualSummary", r.visualSummary).put("mediaHash", r.mediaHash).put("error", r.error)
             .put("asrModel", r.asrModel)
             .put("summaryGeneration", r.summaryGeneration).put("visualGeneration", r.visualGeneration).put("lastGeneration", r.lastGeneration)
-            .put("durationMs", r.durationMs).put("createdAt", r.createdAt).put("updatedAt", r.updatedAt)
+            .put("durationMs", r.durationMs).put("createdAt", r.createdAt).put("updatedAt", r.updatedAt).put("activityAt", r.activityAt)
             .put("favorite", r.favorite).put("transcriptionComplete", r.transcriptionComplete).put("timing", r.timing);
         value.put("sources", strings(r.sources)).put("tags", strings(r.tags));
         JSONArray cueArray = new JSONArray(), messageArray = new JSONArray();
@@ -147,6 +149,7 @@ final class LabRecord {
         r.summaryGeneration = value.optString("summaryGeneration", ""); r.visualGeneration = value.optString("visualGeneration", ""); r.lastGeneration = value.optString("lastGeneration", "");
         r.durationMs = value.optLong("durationMs", 0); r.createdAt = value.optLong("createdAt", 0);
         r.updatedAt = value.optLong("updatedAt", 0); r.favorite = value.optBoolean("favorite", false);
+        r.activityAt = value.optLong("activityAt", r.updatedAt > 0 ? r.updatedAt : r.createdAt);
         r.transcriptionComplete = value.optBoolean("transcriptionComplete", false);
         readStrings(value.optJSONArray("sources"), r.sources); readStrings(value.optJSONArray("tags"), r.tags);
         JSONArray cues = value.optJSONArray("cues"), messages = value.optJSONArray("messages");

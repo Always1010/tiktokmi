@@ -26,7 +26,7 @@ DOUBLES = {
     "mi/tiktokmi/LabOverlay.java": "package mi.tiktokmi;class LabOverlay{static void attach(android.app.Activity a){}static void detach(android.app.Activity a){}static void accountChanged(){}}",
     "mi/tiktokmi/LabPlayback.java": "package mi.tiktokmi;class LabPlayback{static String owner=\"one\";static LabRecord next;static boolean showing;static boolean visible(android.app.Activity a){return showing;}static String scope(){return owner;}static LabRecord snapshot(){return next;}static void clear(){}static void seed(android.app.Activity a){}}",
     "mi/tiktokmi/LabRecord.java": "package mi.tiktokmi;class LabRecord{String scope,id;LabRecord(String owner){scope=owner;id=\"video\";}}",
-    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int writes;static long coverRevision(){return 0;}static LabRecord remember(android.content.Context c,LabRecord r){writes++;return r;}}",
+    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static int writes;static long revision;static long coverRevision(){return revision;}static LabRecord remember(android.content.Context c,LabRecord r,long expected){if(expected!=revision)return null;writes++;return r;}}",
     "mi/tiktokmi/LabJobs.java": "package mi.tiktokmi;class LabJobs{static boolean anyBusy(){return false;}}",
     "mi/tiktokmi/LabConfig.java": """package mi.tiktokmi;class LabConfig{
         static boolean configured=true,consent;static boolean enabled(android.content.Context c){return false;}
@@ -97,6 +97,7 @@ public class Test {
   check(busy.await(3,TimeUnit.SECONDS),"worker blocked for queue capacity check");for(int i=0;i<64;i++)check(Lab.enqueue(drained::countDown),"bounded queue has room");
   int notices=LabUi.notices;Lab.current(activity,r->actions++,()->finished++);check(finished==5,"rejected current read releases pending operation");check(LabUi.notices==notices+1,"rejected user action reports a retryable busy state");
   unblock.countDown();check(drained.await(3,TimeUnit.SECONDS),"queued work drains");flush();check(actions==3,"rejected action is not executed later");
+  CountDownLatch reading=new CountDownLatch(1),allowRead=new CountDownLatch(1);Lab.io(()->{reading.countDown();try{allowRead.await(3,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});check(reading.await(3,TimeUnit.SECONDS),"worker paused for deletion race");int writes=LabStore.writes,wasFinished=finished;Lab.current(activity,r->actions++,()->finished++);LabStore.revision++;allowRead.countDown();flush();check(actions==3&&LabStore.writes==writes&&finished==wasFinished+1,"deletion invalidates pending snapshot without recreating data or leaving the action pending");
  }
 }'''
 

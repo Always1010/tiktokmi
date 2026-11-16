@@ -20,6 +20,7 @@ import org.json.JSONArray;
 final class LabStore {
     private static final Object LOCK = new Object();
     private static long coverRevision;
+    private static long lastActivityAt;
 
     interface Editor { void edit(LabRecord record); }
 
@@ -40,10 +41,27 @@ final class LabStore {
             if (!metadata.coverUrl.isEmpty()) record.coverUrl = metadata.coverUrl;
             if (metadata.durationMs > 0) record.durationMs = metadata.durationMs;
             if (!metadata.sources.isEmpty()) record.sources = new ArrayList<>(metadata.sources);
-        });
+        }, true);
+    }
+
+    static LabRecord remember(Context context, LabRecord snapshot, long revision) {
+        synchronized (LOCK) {
+            return revision == coverRevision ? remember(context, snapshot) : null;
+        }
     }
 
     static LabRecord update(Context context, String scope, String id, Editor editor) {
+        return update(context, scope, id, editor, false);
+    }
+
+    static LabRecord updateIfPresent(Context context, String scope, String id, Editor editor) {
+        synchronized (LOCK) {
+            if (get(context, scope, id) == null) return null;
+            return update(context, scope, id, editor);
+        }
+    }
+
+    private static LabRecord update(Context context, String scope, String id, Editor editor, boolean metadataOnly) {
         synchronized (LOCK) {
             try {
                 File directory = recordDirectory(context, scope, id, true);
@@ -52,15 +70,17 @@ final class LabStore {
                 if (record == null) {
                     record = new LabRecord(); record.scope = scope; record.id = id; record.createdAt = now;
                 }
-                LabRecord previous = record.copy();
+                long activityAt = record.activityAt > 0 ? record.activityAt : record.updatedAt;
                 long createdAt = record.createdAt;
                 editor.edit(record);
                 record = record.copy();
                 record.scope = scope; record.id = id;
                 record.createdAt = createdAt > 0 ? createdAt : now;
                 record.updatedAt = Math.max(now, record.createdAt);
+                record.activityAt = metadataOnly && activityAt > 0 ? activityAt : Math.max(now, Math.max(activityAt, lastActivityAt) + 1);
+                record.storageRevision = coverRevision;
+                lastActivityAt = Math.max(lastActivityAt, record.activityAt);
                 atomicWrite(child(directory, "record.json"), record.json().toString());
-                if (newResult(previous, record)) touchHistory(context, record);
                 return record.copy();
             } catch (Exception e) { throw failure(); }
         }
@@ -80,107 +100,22 @@ final class LabStore {
                         directory = child(account, directory.getName());
                         if (!directory.isDirectory()) continue;
                         LabRecord record = decode(child(directory, "record.json"));
-                        if (record != null && scope.equals(record.scope) && hash(record.id).equals(directory.getName()))
+                        if (record != null && scope.equals(record.scope) && hash(record.id).equals(directory.getName())) {
+                            record.storageRevision = coverRevision;
+                            lastActivityAt = Math.max(lastActivityAt, record.activityAt);
                             records.add(record);
+                        }
                     } catch (Exception ignored) { /* One damaged record does not hide the library. */ }
                 }
-                Collections.sort(records,(a,b)->{int order=Long.compare(b.updatedAt,a.updatedAt);return order!=0?order:a.id.compareTo(b.id);});
+                Collections.sort(records,(a,b)->{int order=Long.compare(b.activityAt,a.activityAt);return order!=0?order:a.id.compareTo(b.id);});
                 return records;
             } catch (Exception e) { throw failure(); }
         }
     }
 
-    static final int HISTORY_LIMIT = 500;
-
-    private static final class HistoryEntry {
-        final String id;
-        final long at;
-        HistoryEntry(String id, long at) { this.id = id; this.at = at; }
-    }
-
-    private static boolean generated(LabRecord record) {
-        return record != null && (record.hasSubtitles() || !record.summary.trim().isEmpty()
-                || !record.visualSummary.trim().isEmpty() || !record.summaries.isEmpty());
-    }
-
-    private static String subtitleSignature(LabRecord record) throws Exception {
-        JSONArray cues = new JSONArray(), sentences = new JSONArray();
-        if (record.hasSubtitles()) for (LabCue cue : record.cues) cues.put(cue.json());
-        if (record.hasSubtitles()) for (LabCue cue : record.sentenceCues) sentences.put(cue.json());
-        return new JSONArray().put(cues).put(sentences).toString();
-    }
-
-    private static boolean newResult(LabRecord before, LabRecord after) throws Exception {
-        return after.summaries.size() > before.summaries.size()
-                || !after.summary.trim().isEmpty() && !after.summary.equals(before.summary)
-                || !after.visualSummary.trim().isEmpty() && !after.visualSummary.equals(before.visualSummary)
-                || after.hasSubtitles() && !subtitleSignature(before).equals(subtitleSignature(after));
-    }
-
+    // Old callers and saved navigation share the complete library.
     static List<LabRecord> history(Context context, String scope) {
-        synchronized (LOCK) {
-            try {
-                List<LabRecord> result = new ArrayList<>();
-                for (HistoryEntry entry : historyIndex(context, scope)) {
-                    LabRecord record = read(recordDirectory(context, scope, entry.id, false), scope, entry.id);
-                    if (generated(record)) result.add(record);
-                }
-                return result;
-            } catch (Exception e) { throw failure(); }
-        }
-    }
-
-    private static List<HistoryEntry> historyIndex(Context context, String scope) throws Exception {
-        File file = child(accountDirectory(context, scope, true), "history.json");
-        List<HistoryEntry> entries = new ArrayList<>();
-        if (!file.exists()) {
-            for (LabRecord record : list(context, scope)) if (generated(record))
-                entries.add(new HistoryEntry(record.id, record.updatedAt));
-            writeHistory(context, scope, entries);
-        } else {
-            StringBuilder json = new StringBuilder();
-            try (Reader input = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
-                char[] buffer = new char[4096];
-                for (int count; (count = input.read(buffer)) != -1;) json.append(buffer, 0, count);
-            }
-            JSONObject value = new JSONObject(json.toString());
-            JSONArray array = value.optJSONArray("entries");
-            if (value.optInt("version", 0) != 1 || array == null) throw new IOException();
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject entry = array.optJSONObject(i);
-                if (entry == null) continue;
-                String id = entry.optString("id", "");
-                if (!id.isEmpty() && seen.add(id)) entries.add(new HistoryEntry(id, entry.optLong("at", 0)));
-            }
-            sortHistory(entries);
-        }
-        return entries;
-    }
-
-    private static void sortHistory(List<HistoryEntry> entries) {
-        Collections.sort(entries, (a, b) -> {
-            int order = Long.compare(b.at, a.at);
-            return order != 0 ? order : a.id.compareTo(b.id);
-        });
-        if (entries.size() > HISTORY_LIMIT) entries.subList(HISTORY_LIMIT, entries.size()).clear();
-    }
-
-    private static void writeHistory(Context context, String scope, List<HistoryEntry> entries) throws Exception {
-        sortHistory(entries);
-        JSONArray array = new JSONArray();
-        for (HistoryEntry entry : entries) array.put(new JSONObject().put("id", entry.id).put("at", entry.at));
-        atomicWrite(child(accountDirectory(context, scope, true), "history.json"),
-                new JSONObject().put("version", 1).put("entries", array).toString());
-    }
-
-    private static void touchHistory(Context context, LabRecord record) throws Exception {
-        List<HistoryEntry> entries = historyIndex(context, record.scope);
-        long at = entries.isEmpty() ? System.currentTimeMillis()
-                : Math.max(System.currentTimeMillis(), entries.get(0).at + 1);
-        for (int i = entries.size() - 1; i >= 0; i--) if (record.id.equals(entries.get(i).id)) entries.remove(i);
-        entries.add(new HistoryEntry(record.id, at));
-        writeHistory(context, record.scope, entries);
+        return list(context, scope);
     }
 
     static File directory(Context context, String scope, String id) {
@@ -321,12 +256,6 @@ final class LabStore {
         synchronized (LOCK) {
             coverRevision++;
             try {
-                File history = child(accountDirectory(context, scope, false), "history.json");
-                if (history.exists()) {
-                    List<HistoryEntry> entries = historyIndex(context, scope);
-                    for (int i = entries.size() - 1; i >= 0; i--) if (id.equals(entries.get(i).id)) entries.remove(i);
-                    writeHistory(context, scope, entries);
-                }
                 erase(recordDirectory(context, scope, id, false));
                 File cache = root(context.getCacheDir(), "mi_lab_work", false);
                 erase(child(child(cache, hash(scope)), hash(id)));
@@ -390,6 +319,7 @@ final class LabStore {
 
     private static LabRecord read(File directory, String scope, String id) throws Exception {
         LabRecord record = decode(child(directory, "record.json"));
+        if (record != null) record.storageRevision = coverRevision;
         return record != null && scope.equals(record.scope) && id.equals(record.id) ? record : null;
     }
 

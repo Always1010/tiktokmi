@@ -18,6 +18,7 @@ public final class LabPlayback {
     private static boolean playing;
     private static long lastEvent;
     private LabPlayback() {}
+    private static boolean observing() { return Lab.enabled() || LabNativeLibrary.owns(Watch.here()); }
 
     static String scope() {
         String value = Account.identityKnown()?Account.liveId():Account.id();
@@ -28,14 +29,14 @@ public final class LabPlayback {
         selected=new WeakReference<>(null); cell=new WeakReference<>(null);
     }
     static void seed(Activity activity){
-        if(!Lab.enabled())return;
+        if(!observing())return;
         Object post=VideoActions.downloadPost(activity);String next=NativeRead.aid(post);
         if(next.isEmpty()||next.equals(id)&&selected.get()!=null)return;
         id=next;selected=new WeakReference<>(post);controller=new WeakReference<>(null);
         cell=new WeakReference<>(null);playing=false;lastEvent=0;
     }
     static void selected(Object holder, Object post) {
-        if (!Lab.enabled()) return;
+        if (!observing()) return;
         if (Looper.myLooper()!=Looper.getMainLooper()) { Lab.MAIN.post(()->selected(holder,post)); return; }
         Object content=holder instanceof View?holder:NativeRead.get(holder,"getContentView");
         if (!(content instanceof View)) return;
@@ -47,7 +48,7 @@ public final class LabPlayback {
         LabOverlay.playbackChanged();
     }
     public static void event(Object owner, String eventId, boolean resumed) {
-        if (!Lab.enabled() || eventId==null || eventId.isEmpty()) return;
+        if (!observing() || eventId==null || eventId.isEmpty()) return;
         if (Looper.myLooper()!=Looper.getMainLooper()) { Lab.MAIN.post(()->event(owner,eventId,resumed)); return; }
         long now=SystemClock.uptimeMillis();
         if(!resumed && controller.get()==owner && eventId.equals(id) && now-lastEvent<120)return;
@@ -96,7 +97,7 @@ public final class LabPlayback {
         return view.getGlobalVisibleRect(bounds)&&bounds.width()>0&&bounds.height()>0;
     }
     public static void paused(Object owner,String eventId) {
-        if(!Lab.enabled())return;
+        if(!observing())return;
         if(Looper.myLooper()!=Looper.getMainLooper()){Lab.MAIN.post(()->paused(owner,eventId));return;}
         if(controller.get()==owner && id.equals(eventId)){playing=false;LabOverlay.playbackChanged();}
     }

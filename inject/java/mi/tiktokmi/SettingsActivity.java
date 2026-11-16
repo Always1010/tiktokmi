@@ -715,6 +715,13 @@ public class SettingsActivity extends Activity {
             speedArt.set(PlayerTools.speed(), on);
         }));
 
+        if (!Version.LITE) {
+            video.addView(line());
+            video.addView(liveToggleRow("fast_forward", Text.DOUBLE_TAP_SEEK, DoubleTapSeek.enabled(), DoubleTapSeek::setEnabled));
+            video.addView(caption(Text.DOUBLE_TAP_SEEK_NOTE));
+            video.addView(actionRow("schedule", Text.DOUBLE_TAP_SECONDS,
+                    DoubleTapSeek.seconds() + Text.SEEK_SECONDS_UNIT, this::chooseDoubleTapSeconds));
+        }
         video.addView(liveToggleRow("timeline", Text.SEEKBAR, Seekbar.isEnabled(), on -> {
             Seekbar.setEnabled(on);
             railArt.seekbar(on).settle();
@@ -4369,11 +4376,11 @@ public class SettingsActivity extends Activity {
     }
 
 
-    private void chooseSeekStep(){
+    private void chooseDoubleTapSeconds(){
         new ModDialog.Builder(this).setItems(new String[]{"5","10","15","30","60",Text.CUSTOM_SPEED},(dialog,index)->{
-            if(index<5){AccountAppearance.prefs(this).edit().putInt(PlayerTools.STEP,new int[]{5,10,15,30,60}[index]).apply();rebuild();return;}
-            Panel panel=Panel.with(this,skin,Text.SEEK_STEP);android.widget.EditText input=panel.field("1–60");input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);input.setText(Integer.toString(PlayerTools.step()));
-            panel.primaryKeepOpen(Text.APPLY,()->{try{int value=Integer.parseInt(input.getText().toString());if(value<1 || value>60){Screen.say("1–60");return;}AccountAppearance.prefs(this).edit().putInt(PlayerTools.STEP,value).apply();panel.close();rebuild();}catch(Throwable ignored){Screen.say("1–60");}});panel.quiet(Text.CLOSE,null);panel.show();
+            if(index<5){DoubleTapSeek.setSeconds(new int[]{5,10,15,30,60}[index]);rebuild();return;}
+            Panel panel=Panel.with(this,skin,Text.DOUBLE_TAP_SECONDS);android.widget.EditText input=panel.field("1–60");input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);input.setText(Integer.toString(DoubleTapSeek.seconds()));
+            panel.primaryKeepOpen(Text.APPLY,()->{try{int value=Integer.parseInt(input.getText().toString().trim());if(value<1 || value>60){Screen.say("1–60");return;}DoubleTapSeek.setSeconds(value);panel.close();rebuild();}catch(Throwable ignored){Screen.say("1–60");}});panel.quiet(Text.CLOSE,null);panel.show();
         }).show();
     }
     private void showHiddenItems() {
@@ -4431,6 +4438,7 @@ public class SettingsActivity extends Activity {
         found+=searchControl(results,Text.FEED,Text.SIMPLE_FEED,SimpleFeed.isOn());
         found+=searchHit(results,Text.NOTIFICATIONS,Text.NOTIFY_MESSAGES+" "+Text.NOTIFY_PROMOS+" "+Text.NOTIFY_OTHER+" "+Text.NOTIFY_NO_PROMPTS+" "+Text.NOTIFY_SETTINGS,()->{});
         found+=searchHit(results,Text.VIDEO,Text.PLAYER_SPEED,()->{});
+        if (!Version.LITE) found+=searchHit(results,Text.VIDEO,Text.DOUBLE_TAP_SEEK+" "+Text.DOUBLE_TAP_SECONDS+" "+Text.DOUBLE_TAP_SEEK_NOTE,()->{});
         if (!Version.LITE) found+=searchControl(results,Text.VIDEO,Text.BACKGROUND,Flags.isOn(Flags.KEY_BACKGROUND));
         found+=searchHit(results,Text.DOWNLOADS,Text.DL_QUALITY+" "+Text.FRAME_QUALITY,()->{});
         String[] railNames={Text.RAIL_LIKE,Text.RAIL_COMMENT,Text.RAIL_FAV,Text.RAIL_SHARE};

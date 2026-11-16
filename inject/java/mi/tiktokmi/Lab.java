@@ -64,10 +64,11 @@ final class Lab {
         if (!enqueue(() -> {
             try {
                 if (!snapshot.scope.equals(LabPlayback.scope())) { MAIN.post(failed); return; }
-                LabRecord record = LabStore.remember(app, snapshot);
+                LabRecord record = LabStore.remember(app, snapshot, nativeRevision);
+                if (record == null) { MAIN.post(failed); return; }
                 LabNativeLibrary.capture(app, record, nativePost, nativeRevision);
                 LabCovers.prefetch(app, record);
-                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope()))ready.accept(record); else failed.run(); });
+                MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&record.scope.equals(LabPlayback.scope())&&nativeRevision==LabStore.coverRevision())ready.accept(record); else failed.run(); });
             } catch (Exception error) {
                 MAIN.post(() -> { Activity owner=weak.get(); if(owner!=null&&!owner.isFinishing()&&!owner.isDestroyed()&&Watch.here()==owner&&snapshot.scope.equals(LabPlayback.scope()))LabUi.notice(owner,"无法保存资料，请检查存储空间"); failed.run(); });
             }

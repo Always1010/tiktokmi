@@ -43,6 +43,7 @@ final class LabOverlay {
     private boolean menuSuspended;
     private long menuSession;
     private Selection favoriteRequest, captionRequest, downloadRequest, summaryRequest;
+    private String captionJob = "";
 
     private final class Selection {
         final String key=selectedKey;
@@ -128,6 +129,10 @@ final class LabOverlay {
     }
     private void jobsChanged() {
         if(current!=this)return;
+        if(record!=null&&record.key().equals(captionJob)&&!LabJobs.busy(record)){
+            String outcome=LabJobs.status(record);captionJob="";
+            if(!outcome.isEmpty()&&record.key().equals(selectedKey))LabUi.notice(activity,outcome);
+        }
         bubble.working(bubble.getVisibility()==View.VISIBLE&&LabJobs.anyBusy(LabPlayback.scope()));
         refreshMenuState();
         load();
@@ -140,11 +145,11 @@ final class LabOverlay {
     private void load() {
         if(current!=this||selectedKey.isEmpty())return;
         if(loading){reload=true;return;}
-        loading=true;reload=false;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();
+        loading=true;reload=false;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();long storageRevision=LabStore.coverRevision();
         LabRecord fresh=LabPlayback.snapshot();
         if(!Lab.enqueue(()->{
             LabRecord loaded=null;boolean savedVideo=false;
-            try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh);if(loaded!=null)savedVideo=LabStore.offline(app,loaded);}catch(Exception ignored){}
+            try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh,storageRevision);if(loaded!=null)savedVideo=LabStore.offline(app,loaded);}catch(Exception ignored){}
             LabRecord result=loaded;boolean resultOffline=savedVideo;
             Lab.MAIN.post(()->{
                 loading=false;
@@ -343,7 +348,7 @@ final class LabOverlay {
                 if(!target.matches(r)||!target.active())return;
                 if(LabJobs.busy(r)){LabUi.notice(activity,"此视频正在处理，请稍后重试");return;}
                 CAPTIONS.set(activity,selectedKey,true);subtitles.restore();
-                LabJobs.generate(activity,r);load();
+                captionJob=r.key();LabJobs.generate(activity,r);LabUi.notice(activity,LabJobs.status(r));load();
             },target::active,()->suspendMenu(target),finished);
         },finished);
     }
@@ -379,7 +384,7 @@ final class LabOverlay {
             Context app=activity.getApplicationContext();
             if(!Lab.enqueue(()->{
                 if(!target.sameVideo()){Lab.MAIN.post(finished);return;}
-                try{LabRecord saved=LabStore.update(app,r.scope,r.id,v->v.favorite=!v.favorite);
+                try{LabRecord saved=LabStore.updateIfPresent(app,r.scope,r.id,v->v.favorite=!v.favorite);
                     Lab.MAIN.post(()->{
                         if(target.matches(saved)){
                             record=saved;LabUi.notice(activity,saved.favorite?"已加入实验室收藏":"已取消实验室收藏");

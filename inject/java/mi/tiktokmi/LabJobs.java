@@ -74,8 +74,8 @@ final class LabJobs {
         synchronized(LabJobs.class){Job old=JOBS.get(record.key());if(old!=null&&old.busy)return;job=new Job(app,record,kind);JOBS.remove(record.key());JOBS.put(record.key(),job);trim();}
         try{WORKERS.execute(()->{
             job.ctl.thread=Thread.currentThread();
-            try{job.ctl.check();LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
-            catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
+            try{job.ctl.check();synchronized(LabJobs.class){if(LabStore.get(app,job.snapshot.scope,job.snapshot.id)==null&&LabStore.remember(app,job.snapshot,job.snapshot.storageRevision)==null)throw new Failure("资料已删除，请回到原视频重新操作");}LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
+            catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.updateIfPresent(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
             finally{saveReport(app,job);job.credential="";job.ai=null;job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
         });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.credential="";job.busy=false;}
         changed();
