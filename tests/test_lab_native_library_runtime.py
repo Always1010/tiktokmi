@@ -16,6 +16,7 @@ class NativeLibraryPatchTest(unittest.TestCase):
     def test_native_factory_and_media_bridges_are_scoped_and_idempotent(self):
         fixtures = {
             'Factory.smali': '.class public Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;\n.super Ljava/lang/Object;\n.method public onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V\n    .registers 14\n    sget-object v4, LX/0lEv;->LIZ:LX/0sN6;\n    invoke-virtual {p0, v4}, Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;->Tp(LX/0sN6;)LX/1Cow;\n    sget-object v0, LX/0lEv;->LIZ:LX/0sN6;\n    return-void\n.end method\n.method public onDestroyView()V\n    .registers 1\n    return-void\n.end method\n.method public Tp(LX/0sN6;)LX/1Cow;\n    .registers 5\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
+            'Panel.smali': '.class public Lcom/ss/android/ugc/aweme/detail/panel/DetailFragmentPanel;\n.super Ljava/lang/Object;\n.method public initPanel()V\n    .registers 3\n    sget-object v1, LX/0lEv;->LIZ:LX/0sN6;\n    invoke-virtual {p0, v1}, Lcom/ss/android/ugc/aweme/detail/panel/DetailFragmentPanel;->y(LX/0sN6;)Ljava/util/List;\n    move-result-object v0\n    return-void\n.end method\n.method public y(LX/0sN6;)Ljava/util/List;\n    .registers 3\n    if-eqz p1, :empty\n    invoke-virtual {p1}, LX/0sN6;->getItems()Ljava/util/List;\n    move-result-object v0\n    return-object v0\n    :empty\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
             'Video.smali': '.class public Lcom/ss/android/ugc/aweme/feed/model/Video;\n.super Ljava/lang/Object;\n.method public final getPlayAddr()Lcom/ss/android/ugc/aweme/feed/model/VideoUrlModel;\n    .registers 3\n    const/4 v0, 0x0\n    return-object v0\n.end method\n',
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -28,11 +29,18 @@ class NativeLibraryPatchTest(unittest.TestCase):
             self.assertIn('move-result-object v4\n    check-cast v4, LX/0sN6;', text)
             self.assertIn('    sget-object v0, LX/0lEv;->LIZ:LX/0sN6;\n    return-void', text)
             self.assertEqual(counts.get('native library local source'), 1)
-            for name in fixtures:
+            for name in ('Factory.smali', 'Video.smali'):
                 text = (pathlib.Path(directory) / name).read_text()
                 self.assertIn('if-eqz v0, :mi_library_original', text)
                 self.assertIn(':mi_library_original\n    const/4 v0, 0x0', text)
-            self.assertEqual(rewrite_anchored(directory), {'native library model': 1, 'native library lifecycle': 1})
+            self.assertEqual(counts.get('native library panel model'), 1)
+            panel = (pathlib.Path(directory) / 'Panel.smali').read_text()
+            self.assertIn('invoke-static/range {p0 .. p1}, Lmi/tiktokmi/LabNativeLibrary;->panelModel', panel)
+            self.assertIn('sget-object v1, LX/0lEv;->LIZ:LX/0sN6;', panel)
+            self.assertNotIn('sput-object', panel)
+            before = panel
+            self.assertEqual(rewrite_anchored(directory), {'native library model': 1, 'native library lifecycle': 1, 'native library panel model': 1})
+            self.assertEqual((pathlib.Path(directory) / 'Panel.smali').read_text(), before)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
@@ -116,7 +124,12 @@ HARNESS = r'''package mi.tiktokmi;
 import java.util.*;import java.io.*;import java.util.concurrent.*;import com.ss.android.ugc.aweme.feed.model.*;import com.ss.android.ugc.aweme.DetailFeedServiceImpl;import com.ss.android.ugc.aweme.detail.api.DetailApi;import com.bytedance.router.SmartRouter;import android.app.*;
 public class Test{
  public static class OfflineComponent{final Object post;OfflineComponent(Object p){post=p;}public OfflineComponent Bc(){return this;}public Object LJII(){return post;}}
- public static class Component{public Activity LLJZ;public androidx.fragment.app.Fragment page;Component(Activity a){LLJZ=a;}Component(Activity a,android.content.Intent i){LLJZ=a;page=new androidx.fragment.app.Fragment(i);}public androidx.fragment.app.Fragment getFragment(){return page;}}
+ public static class Component{public Activity LLJZ;public Object LLLILZ=new Object();public androidx.fragment.app.Fragment page;Component(Activity a){LLJZ=a;}Component(Activity a,android.content.Intent i){LLJZ=a;page=new androidx.fragment.app.Fragment(i);}public androidx.fragment.app.Fragment getFragment(){return page;}}
+ static List<?> initialPanel(Object panel,Object global)throws Exception{
+  Object model=global;
+  try{model=LabNativeLibrary.class.getMethod("panelModel",Object.class,Object.class).invoke(null,panel,global);}catch(NoSuchMethodException missing){}
+  return model instanceof X.Alk4?((X.Alk4)model).posts:Collections.emptyList();
+ }
  static Component bound;
  static void check(boolean v,String why){if(!v)throw new AssertionError(why);}
  static LabRecord record(String id){LabRecord r=new LabRecord();r.scope=LabPlayback.owner;r.id=id;r.title="saved";return LabStore.remember(new android.content.Context(),r);}
@@ -130,15 +143,18 @@ public class Test{
   LabRecord a=record("1"),b=record("2");cache(a);offline(b);List<LabRecord> rows=new ArrayList<>(Arrays.asList(a,b));
   LabNativeLibrary.open(library,rows,"2",3500);rows.clear();Lab.drain();check(SmartRouter.opens==1&&DetailFeedServiceImpl.singleCalls==1&&DetailFeedServiceImpl.calls==0,"only missing selected item is fetched");
   X.Alk4 model=bind();check(ids(model).equals(Arrays.asList("1","2")),"cached queue retains source ordering");
+  check(initialPanel(bound.LLLILZ,null).size()==2,"native panel's second global-queue read must receive the bound session instead of an empty list");
+  X.Alk4 foreign=new X.Alk4(Collections.emptyList());check(initialPanel(new Object(),foreign).isEmpty(),"unrelated panel cannot inherit library queue");
   Aweme local=(Aweme)model.posts.get(1);check(LabNativeLibrary.source(local.getVideo())!=null,"offline model uses local source");check(local.getVideo().getPlayAddr().urls.get(0).startsWith("https://"),"global native metadata untouched");check(LabNativeLibrary.source(new Video())==null,"unrelated model cannot use local media");
   LabPlayback.playing="2";LabNativeLibrary.progress(null,"2");check(LabPlayback.position==3500,"selected timestamp delivered");Lab.MAIN.expire();check(Lab.opens==0,"playing page cancels startup watchdog");
   check(LabNativeLibrary.returnTo(library,"2",4200)&&library.starts==1,"return targets existing native host");
   check(local.json.optLong("digg_count",0)==42,"fresh interaction metadata is retained");new FileOutputStream(OfflineComments.archive("one","2")).close();OfflineComments.active=new java.lang.ref.WeakReference<>(new OfflineComponent(local));check(!OfflineComments.eligible("2"),"library playback does not substitute archived comments");Activity nativePage=Watch.current;Watch.current=new Activity();check(OfflineComments.eligible("2")&&LabNativeLibrary.source(local.getVideo())==null,"ordinary comments policy and other foreground hosts remain isolated");Watch.current=nativePage;
   nativePage.changing=true;LabNativeLibrary.pageDestroyed(bound);LabNativeLibrary.destroyed(nativePage);Activity recreated=new Activity();recreated.intent=nativePage.intent;Watch.current=recreated;bind(new Component(recreated));check(LabNativeLibrary.source(local.getVideo())!=null,"configuration recreation rebinds the same private model");check(LabStore.nativePost(c,"one","2","next-version").isEmpty(),"host version mismatch rejects cached models");
+  Activity feedOrigin=new Activity();Watch.current=feedOrigin;LabNativeLibrary.open(feedOrigin,Arrays.asList(a,b),"2",0);Lab.drain();Activity entering=SmartRouter.target;model=bind(new Component(entering));Object enteringVideo=((Aweme)model.posts.get(1)).getVideo();check(LabNativeLibrary.source(enteringVideo)!=null,"embedded library can resolve local media before the target Activity resumes");Watch.current=new Activity();check(LabNativeLibrary.source(enteringVideo)==null,"another foreground Activity cannot borrow an unentered session");Watch.current=entering;LabNativeLibrary.resumed(entering);
   Watch.current=library;int calls=DetailFeedServiceImpl.singleCalls;LabNativeLibrary.open(library,Arrays.asList(a,b),"2",0);Lab.drain();check(DetailFeedServiceImpl.singleCalls==calls,"valid metadata cache avoids online request");model=bind();
-  android.content.Intent route=SmartRouter.target.intent;Activity shared=new Activity();Watch.current=shared;Component saf=new Component(shared,route);model=bind(saf);check(ids(model).size()==2,"SAF Fragment token binds with empty Activity intent");
+  android.content.Intent route=SmartRouter.target.intent;Activity shared=new Activity();Watch.current=shared;Component saf=new Component(shared,route);model=bind(saf);check(ids(model).size()==2,"SAF Fragment token binds with empty Activity intent");check(initialPanel(saf.LLLILZ,null).size()==2,"SAF panel receives same session at its own initialization");
   Component unrelated=new Component(shared,new android.content.Intent().putExtra("id","999"));shared.intent=route;Object original=new Object();check(LabNativeLibrary.model(unrelated,original)==original&&LabNativeLibrary.operator(unrelated)==null,"different Fragment does not inherit stale Activity token");
-  LabPlayback.playing="2";LabNativeLibrary.progress(null,"2");saf.page.visible=false;check(LabNativeLibrary.source(((Aweme)model.posts.get(1)).getVideo())==null,"hidden same-Activity page cannot override media");saf.page.visible=true;
+  LabPlayback.playing="2";LabNativeLibrary.progress(null,"2");saf.page.visible=false;check(LabNativeLibrary.source(((Aweme)model.posts.get(1)).getVideo())==null,"hidden same-Activity page cannot override media");check(initialPanel(saf.LLLILZ,null).isEmpty(),"hidden panel does not inherit a live queue");saf.page.visible=true;
   LabNativeLibrary.pageDestroyed(saf);check(!LabNativeLibrary.owns(shared),"removed Fragment releases playback session");
   android.net.ConnectivityManager.connected=false;Watch.current=library;LabNativeLibrary.open(library,Arrays.asList(a,b),"2",0);Lab.drain();model=bind();check(ids(model).size()==2&&DetailFeedServiceImpl.singleCalls==calls,"offline restart reuses snapshots");
   LabRecord legacy=record("3");offline(legacy);Watch.current=library;int opens=SmartRouter.opens;LabNativeLibrary.open(library,Arrays.asList(legacy),"3",0);Lab.drain();check(SmartRouter.opens==opens&&LabUi.last.contains("联网")&&LabStore.offline(c,legacy),"legacy local media preserved when native metadata is missing");

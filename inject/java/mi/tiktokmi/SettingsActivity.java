@@ -96,7 +96,6 @@ public class SettingsActivity extends Activity {
     private static final String CHANNEL_WRITE = "https://t.me/dktiktokmi?direct";
     private static final String TTCUZ = null;
     private static final String GIT = "https://github.com/fuckramochka/tiktokmi";
-    private static final String SITE = "https://fuckramochka.github.io/tiktokmi/";
     private static final String PERSONAL_SITE = "https://ramochka.vercel.app";
     private static final String DOCS_PLUGINS =
             "https://github.com/fuckramochka/tiktokmi/blob/main/docs/plugins.md";
@@ -139,22 +138,18 @@ public class SettingsActivity extends Activity {
             new Shelf(1, "theme", "contrast", Text.THEME, Text.PAGE_THEME_NOTE, Text.THEME),
             new Shelf(1, "font", "text_fields", Text.FONT, Text.PAGE_FONT_NOTE, Text.FONT),
             new Shelf(1, "typing", "edit", TYPING, TYPING_NOTE, TYPING),
-            new Shelf(2, "badges", "verified", Text.BADGES, Text.PAGE_BADGES_NOTE, Text.BADGES),
-            new Shelf(2, "gradient", "palette", Text.GRADIENT, Text.PAGE_GRADIENT_NOTE, Text.GRADIENT),
             new Shelf(2, "look", "account_circle", Text.PROFILE_VIEW, Text.PAGE_LOOK_NOTE, Text.PROFILE_VIEW),
             new Shelf(2, "account", "fingerprint", Text.ACCOUNT, Text.PAGE_ACCOUNT_NOTE, Text.ACCOUNT),
             new Shelf(2, "reposts", "repeat", REPOSTS, REPOSTS_NOTE, REPOSTS),
             new Shelf(3, "feed", "view_compact", Text.FEED, Text.PAGE_FEED_NOTE, Text.FEED, Text.DATE_FILTER, Text.TAGS),
             new Shelf(3, "video", "play_circle", Text.VIDEO, Text.PAGE_VIDEO_NOTE, Text.RAIL, Text.VIDEO, Text.FPS),
             new Shelf(3, "comments", "chat", Text.COMMENTS, Text.PAGE_COMMENTS_NOTE, Text.COMMENTS),
-            new Shelf(3, "sponsor", "fast_forward", SPONSOR, SPONSOR_NOTE, SPONSOR),
             new Shelf(3, "burn", "eye_open", BURN, Text.PAGE_BURN_NOTE, BURN),
             new Shelf(3, "region", "public", Text.REGION, Text.PAGE_REGION_NOTE, Text.REGION, Text.COUNTRY),
             new Shelf(4, "downloads", "download", Text.DOWNLOADS, Text.PAGE_DOWNLOADS_NOTE, Text.DOWNLOADS),
             new Shelf(4, "backup", "restore", Text.BACKUP, Text.PAGE_BACKUP_NOTE, Text.BACKUP),
             new Shelf(4, "diagnostics", "bug_report", Text.DIAGNOSTICS, Text.PAGE_DIAGNOSTICS_NOTE, Text.DIAGNOSTICS),
             new Shelf(4, "diary", "article", Text.DIARY, Text.PAGE_DIARY_NOTE, Text.DIARY),
-            new Shelf(5, "update", "update", Text.UPDATE, Text.PAGE_UPDATE_NOTE, Text.CHANNEL, Text.UPDATE),
             new Shelf(5, "links", "link", Text.LINKS, Text.PAGE_LINKS_NOTE, Text.LINKS),
             new Shelf(5, "thanks", "favorite_border", Text.THANKS, Text.PAGE_THANKS_NOTE, Text.THANKS),
             new Shelf(6, "plugins", "extension", Text.PLUGINS, "", Text.PLUGINS),
@@ -162,7 +157,6 @@ public class SettingsActivity extends Activity {
             new Shelf(7, "ghost", "visibility_off", GHOST, GHOST_NOTE, GHOST),
             new Shelf(7, "streaks", "schedule", Text.STREAKS, Text.PAGE_STREAKS_NOTE, Text.STREAKS),
             new Shelf(7, "notifications", "notifications", Text.NOTIFICATIONS, Text.PAGE_NOTIFICATIONS_NOTE, Text.NOTIFICATIONS),
-            new Shelf(8, "dep", "flare", Text.FUN_DEP, Text.PAGE_DEP_NOTE, Text.FUN_DEP),
             new Shelf(8, "rubble", "open_with", Text.FUN_RUBBLE, Text.PAGE_RUBBLE_NOTE, Text.FUN_RUBBLE),
             new Shelf(8, "tilcayo", "animation", Text.FUN_TILCAYO_RUN, Text.PAGE_TILCAYO_NOTE, Text.FUN_TILCAYO_RUN),
             new Shelf(8, "screamers", "animation", Text.FUN_SCREAMERS, Text.PAGE_SCREAMERS_NOTE, Text.FUN_SCREAMERS),
@@ -216,20 +210,6 @@ public class SettingsActivity extends Activity {
         skin = Skin.remembered(this);
         Unsaved.look(this);
         dressTheWindow();
-        // the list may still be the one cached before this screen existed, so
-        // redraw when the server answers rather than waiting for a tap
-        Badges.tell(badgeUpdates);
-        // a test build is only for the people who paid for it, and whether
-        // this account is one of them is a thing the server knows -- so the
-        // refusal waits for its answer rather than firing on a cold start,
-        // when the list of badges is simply not here yet
-        Mine.ask(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            rebuild();
-            if (Tester.on() && !Tester.allowed()) Tester.refuse(this);
-        });
-        if (Tester.on() && Tester.asked() && !Tester.allowed()) Tester.refuse(this);
-
         ScrollView scroll = page = new ScrollView(this);
         scroll.setBackgroundColor(Color.TRANSPARENT);
         scroll.setFillViewport(true);
@@ -292,7 +272,7 @@ public class SettingsActivity extends Activity {
         settingsGroup=step==1 ? 1 : step==2 ? 3 : step==3 ? 2 : 0;
         if(step==1)accentOpen=true;
         searchQuery="";rebuild();
-        String section=step==1 ? Text.ACCENT : step==2 ? BURN : step==3 ? Text.GRADIENT : null;
+        String section=step==1 ? Text.ACCENT : step==2 ? BURN : step==3 ? Text.PROFILE_VIEW : null;
         View target=section==null ? null : sectionTargets.get(section);
         if(target!=null)page.post(()->page.smoothScrollTo(0,Math.max(0,target.getTop()-dp(20))));
     }
@@ -503,27 +483,6 @@ public class SettingsActivity extends Activity {
         LinearLayout fonts = card();
         fonts.addView(fontCarousels());
         column.addView(wrap(fonts));
-
-        column.addView(section(Text.GRADIENT));
-        column.addView(wrap(gradientCard()));
-
-        column.addView(section(Text.BADGES));
-        LinearLayout badges = card();
-        final SettingsPictures.Badged badged = new SettingsPictures.Badged(this, skin, Badges.isEnabled());
-        badges.addView(badged);
-        badges.addView(toggleRow("favorite_border", Text.BADGES_ON, Badges.isEnabled(), on -> {
-            Badges.setEnabled(on);
-            badged.set(on);
-        }));
-        badges.addView(line());
-        badges.addView(mineHead());
-        if (mineOpen) badges.addView(appear(mineRows()));
-        if (AdminPanel.owner()) {
-            // the owner's alone: which phones may use the admin inside TikTok
-            badges.addView(line());
-            badges.addView(actionRow("fingerprint", Text.ADMIN_DEVICES, null, () -> AdminPanel.devices(this)));
-        }
-        column.addView(wrap(badges));
 
         column.addView(section(Text.ACCOUNT));
         LinearLayout account = card();
@@ -915,28 +874,11 @@ public class SettingsActivity extends Activity {
         column.addView(section(Text.CHANNEL));
         column.addView(channelBanner());
 
-        column.addView(section(Text.UPDATE));
-        LinearLayout updates = card();
-        updates.addView(actionRow("download", Text.UPDATE_CHECK,
-                Updater.newer() ? Text.UPDATE_THERE_IS + " " + Updater.latest() : null,
-                () -> Updater.check(this, true)));
-        updates.addView(line());
-        updates.addView(toggleRow("info", Text.UPDATE_REMIND, Updater.remind(this),
-                on -> Updater.setRemind(this, on)));
-        if (Updater.waiting(this)) {
-            updates.addView(line());
-            updates.addView(actionRow("extension", Text.UPDATE_INSTALL, null,
-                    () -> Updater.install(this)));
-        }
-        column.addView(wrap(updates));
-
         column.addView(section(Text.LINKS));
         LinearLayout links = card();
         links.addView(linkRow("group", Text.FORUM, "@dkamegram", FORUM));
         links.addView(line());
         links.addView(linkRow("link", Text.MAIN_CHANNEL, "@fuckramochka", MAIN_CHANNEL));
-        links.addView(line());
-        links.addView(linkRow("language", Text.OFFICIAL_SITE, "fuckramochka.github.io/tiktokmi", SITE));
         links.addView(line());
         links.addView(linkRow("place", Text.PERSONAL_SITE, "ramochka.vercel.app", PERSONAL_SITE));
         links.addView(line());
@@ -945,8 +887,6 @@ public class SettingsActivity extends Activity {
 
         column.addView(section(Text.DIAGNOSTICS));
         LinearLayout diagnostics = card();
-        diagnostics.addView(liveToggleRow("bug_report", Local.of("Отчёты о сбоях"),CrashReports.enabled(this),on->CrashReports.set(this,on)));
-        diagnostics.addView(quiet(Local.of("Технический стек сбоя, без сообщений и аккаунта.")));
         diagnostics.addView(quiet(Diagnostics.report()));
         diagnostics.addView(line());
         diagnostics.addView(liveToggleRow("timeline", Local.of("Записывать подвисания"), Lag.wanted(), on -> Lag.setWanted(on)));
@@ -982,20 +922,6 @@ public class SettingsActivity extends Activity {
                 on -> AccountAppearance.prefs(this).edit().putBoolean(BANNER_ALWAYS, on).apply()));
         offer.addView(quiet(Text.BANNER_ALWAYS_NOTE));
         column.addView(wrap(offer));
-
-        column.addView(section(Text.FUN_DEP));
-        LinearLayout dep = card();
-        dep.addView(chipRow("flare", Text.FUN_DEP, new String[] {Text.CHIP_TEMPORARY, Text.CHIP_COLLAB},
-                this::openDep));
-        dep.addView(quiet(Text.DEP_NOTE));
-        dep.addView(line());
-        final SettingsPictures.DepWindow depArt = new SettingsPictures.DepWindow(this, skin, DepFloat.isOn(this));
-        dep.addView(depArt);
-        dep.addView(liveToggleRow("open_with", Text.DEP_FLOAT, DepFloat.isOn(this), on -> {
-            DepFloat.set(this, on);
-            depArt.set(on);
-        }));
-        column.addView(wrap(dep));
 
         column.addView(section(Text.FUN_SCREAMERS));
         LinearLayout screamers = card();
@@ -1084,37 +1010,6 @@ public class SettingsActivity extends Activity {
                     TypingAnim.curve(), TypingAnim::setCurve)));
         }
         column.addView(wrap(typing));
-
-        column.addView(section(SPONSOR));
-        LinearLayout sponsor = card();
-        sponsor.addView(new NewPictures.Sponsor(this, skin));
-        sponsor.addView(liveToggleRow("fast_forward", Local.of("Спонсор-блок"), SponsorBlock.enabled(), on -> {
-            SponsorBlock.set(SponsorBlock.KEY_ON, on);
-            rebuildAfterSwitchAnimation();
-        }));
-        sponsor.addView(quiet(Local.of("Куски, где автор что-то рекламирует, пропускаются сами, а вернуться можно кнопкой «Вернуть». Отметить рекламу: зажми «Поделиться» и выбери «Отметить рекламу». Нужен подтверждённый аккаунт.")));
-        if (SponsorBlock.enabled()) {
-            sponsor.addView(line());
-            sponsor.addView(liveToggleRow("fast_forward", Local.of("Пропускать рекламу"), SponsorBlock.skipOn(),
-                    on -> SponsorBlock.set(SponsorBlock.KEY_SKIP, on)));
-            sponsor.addView(quiet(Local.of("Выключи, если хочешь только видеть рекламу на шкале.")));
-            sponsor.addView(line());
-            sponsor.addView(liveToggleRow("volume_up", Local.of("Искать рекламу по звуку"), SponsorBlock.soundOn(), on -> {
-                SponsorBlock.set(SponsorBlock.KEY_SOUND, on);
-                rebuildAfterSwitchAnimation();
-            }));
-            sponsor.addView(quiet(Local.of("Одну и ту же рекламу вставляют во много роликов. Мод узнаёт её по звуку, даже если в этом ролике её никто не отмечал. Для этого он ещё раз скачивает лёгкую версию ролика.")));
-            if (SponsorBlock.soundOn()) {
-                sponsor.addView(line());
-                sponsor.addView(liveToggleRow("public", Local.of("По звуку и на мобильном интернете"), SponsorBlock.mobileOn(),
-                        on -> SponsorBlock.set(SponsorBlock.KEY_MOBILE, on)));
-                sponsor.addView(quiet(Local.of("Без этого по звуку ищется только на Wi-Fi. Лёгкая версия ролика весит обычно от 1 до 3 МБ.")));
-            }
-            sponsor.addView(line());
-            sponsor.addView(liveToggleRow("timeline", Local.of("Показывать рекламу красным на шкале"), SponsorBlock.marksOn(),
-                    on -> SponsorBlock.set(SponsorBlock.KEY_MARKS, on)));
-        }
-        column.addView(wrap(sponsor));
 
         column.addView(section(REPOSTS));
         LinearLayout reposts = card();
@@ -3479,8 +3374,8 @@ public class SettingsActivity extends Activity {
         final M3Switch toggle = new M3Switch(this);
         toggle.colours(Accent.colour(), skin.muted(), skin.card);
         toggle.setChecked(Plugins.isEnabled(info.id));
-        // a plugin that failed to start can still be switched off, and tried again
-        toggle.setEnabled(true);
+        toggle.setEnabled(false);
+        text.addView(detail("Binary plugins are disabled because they can access the network"));
         toggle.setOnChanged(checked -> {
             activatePlugin(info,checked);
         });
@@ -3770,6 +3665,7 @@ public class SettingsActivity extends Activity {
 
 
     private void open(String url) {
+        if (!Net.allowed(url)) return;
         // a tiktok.com link belongs to the app this is running inside, so it is
         // offered there first: without this the browser opens, recognises the
         // link and hands it straight back, which is two screens for nothing
@@ -4451,7 +4347,6 @@ public class SettingsActivity extends Activity {
         found+=searchControl(results,BURN,Text.DIM,Dim.isConfigured());
         found+=searchControl(results,Text.COMMENTS,Text.COMMENT_COPY_ON,Comments.isCopyEnabled());
         found+=searchControl(results,Text.VIDEO,Text.OWN_BRIGHTNESS,Brightness.isEnabled());
-        found+=searchControl(results,Text.BADGES,Text.BADGES_ON,Badges.isEnabled());
         found+=searchControl(results,Text.PROFILE_VIEW,Text.NEW_PROFILE,Flags.isOn(Flags.KEY_NEW_PROFILE));
         found+=searchControl(results,Text.MD3_TIKTOK,Text.NAV_CAPSULE,NavBar.isEnabled());
         found+=searchControl(results,Text.MD3_TIKTOK,Text.MD3_FEED,Md3.isOn(Md3.KEY_FEED));
@@ -4461,7 +4356,6 @@ public class SettingsActivity extends Activity {
         found+=searchHit(results,Text.MD3_TIKTOK,Text.AVATAR_SHAPE,()->{});
         found+=searchHit(results,Text.FPS,Text.FPS,()->{});
         found+=searchHit(results,Text.TAGS,Text.TAGS+" "+Text.TAGS_ADD,()->{});
-        found+=searchHit(results,Text.GRADIENT,Text.GRADIENT,()->{});
         found+=searchControl(results,Text.THEME,Text.AMOLED,Themes.isAmoled());
         if(found==0){
         found += searchHit(results, Text.REGION, Text.SEARCH_REGION,
@@ -4477,7 +4371,6 @@ public class SettingsActivity extends Activity {
         found += searchHit(results, Text.BACKUP, Text.SEARCH_BACKUP, () -> { });
         found += searchHit(results, Text.FONT, Text.SEARCH_FONT,
                 () -> { fontOpen = true; });
-        found += searchHit(results, Text.BADGES, Text.SEARCH_BADGES, () -> { mineOpen = true; });
         }
         if (found == 0) results.addView(caption(Text.SEARCH_NONE));
         column.addView(wrap(results));
@@ -4550,10 +4443,10 @@ public class SettingsActivity extends Activity {
 
     private void showSectionHelp() {
         String[] notes = {"", Local.of("Акцент меняет цвет кнопок и вкладок. Тема и шрифты отдельно."),
-                Local.of("Значки и градиент на ник. Сначала надо один раз подтвердить аккаунт."),
+                Text.PROFILE_VIEW,
                 Local.of("Удержание «Отправить» открывает скачивание и перемотку, удержание края видео ускоряет его."),
                 Local.of("Скачивание, копии настроек, диагностика и журнал."),
-                Local.of("Здесь находятся версия мода, обновления, журнал и участники."), Local.of("Магазин и настройки плагинов. Ставь только те, которым доверяешь."),
+                Text.THANKS, Local.of("Магазин и настройки плагинов. Ставь только те, которым доверяешь."),
                 Local.of("Автопродление серий и уведомления мода."),
                 Text.FUN_HELP};
         Panel.with(this,skin,Local.of("Подсказки")).text(notes[Math.max(0,Math.min(notes.length-1,settingsGroup))])
@@ -4564,10 +4457,10 @@ public class SettingsActivity extends Activity {
         LinearLayout list = card();
         String[] icons = {"palette", "group", "play_circle", "tune", "info", "extension", "chat", "flare"};
         String[] notes = {Local.of("Акцент, тема и шрифты"),
-                Local.of("Значки, градиент и аккаунт"),
+                Text.ACCOUNT,
                 Local.of("Просмотр, кнопки, защита экрана и регион"),
                 Local.of("Скачивание, копии и диагностика"),
-                Local.of("Версия, обновления и участники"), Local.of("Магазин и установленные"),
+                Text.THANKS, Text.PLUGINS,
                 Local.of("Серии и уведомления"), Text.FUN_NOTE};
         // Shelf order on screen: what people touch daily first, the project itself last.
         // Lite has the shelves that have something on them for it

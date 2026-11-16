@@ -170,6 +170,7 @@ final class LabCovers {
         finally { try { reader.release(); } catch (Exception ignored) { } }
     }
     static URL safeUrl(String value) throws Exception {
+        if (!Net.allowed(value)) throw new java.io.IOException();
         URL url = new URL(value);
         if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null
                 || (url.getPort() != -1 && url.getPort() != 443)) throw new java.io.IOException();

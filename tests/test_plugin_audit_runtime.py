@@ -1,3 +1,4 @@
+from network_doubles import with_network
 """Run the actual non-executing DEX inspector and archive boundary checks."""
 import hashlib, pathlib, shutil, struct, subprocess, tempfile, unittest, zlib
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -62,6 +63,7 @@ class PluginAuditRuntimeTest(unittest.TestCase):
     'android/content/SharedPreferences.java':'package android.content;public interface SharedPreferences {String getString(String k,String d);boolean getBoolean(String k,boolean d);boolean contains(String k);Editor edit();interface Editor {Editor putString(String k,String v);Editor putBoolean(String k,boolean v);void apply();}}',
     'mi/tiktokmi/Text.java':'package mi.tiktokmi;final class Text{static final String PLUGIN_AUDIT_HEAD="What the plugin\'s code does:",PLUGIN_AUDIT_CLEAN="Nothing.",PLUGIN_AUDIT_NOTE="Runs as TikTok.";}',
     'mi/tiktokmi/Badges.java':'package mi.tiktokmi;final class Badges {static final String SERVER="https://example.com/api";} '})
+   with_network(sources)
    __import__("android_doubles").with_mod(sources)
    for name,code in sources.items():p=work/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(code,encoding='utf-8')
    built=subprocess.run(['javac','-source','8','-target','8','-encoding','UTF-8','-d',directory]+[str(work/name) for name in sources],capture_output=True,text=True);self.assertEqual(0,built.returncode,built.stderr)

@@ -53,21 +53,13 @@ public final class MargyProvider extends ContentProvider {
         } catch (Throwable error) {
             Diary.note("icons: " + error);
         }
-        try {
-            Badges.start(context);
-        } catch (Throwable error) {
-            Diary.note("badges failed to start: " + error);
-        }
+
         try {
             if (!Version.LITE) Streaks.start(context);
         } catch (Throwable error) {
             Diary.note("streaks failed to start: " + error);
         }
-        try {
-            if (!Version.LITE) Updater.start(context);
-        } catch (Throwable error) {
-            Diary.note("updates failed to start: " + error);
-        }
+
         try {
             Plugins.startAll(context);
         } catch (Throwable error) {

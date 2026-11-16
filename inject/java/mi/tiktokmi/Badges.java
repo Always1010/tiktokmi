@@ -14,40 +14,10 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * The badges, and where they come from.
- *
- * They used to be one account and one picture, written into the code, which
- * meant a new badge was a new build of the mod for everybody. Now they are a
- * file in the repository -- `badges.json` -- read when the app starts and
- * again every five minutes. Adding a badge is editing that file.
- *
- * What arrives is kept on disk as well, so the badge is there on the next
- * start before the network has answered, and stays there if the server is not
- * reachable at all. Nothing waits on the network: the first draw uses whatever
- * is already known, and a refresh that finds something new simply applies from
- * then on.
- *
- * Pictures named by a badge are fetched the same way and cached beside the
- * file, by a name made from the path, so the same picture is never fetched
- * twice.
- */
+/** Local badge rendering helpers; remote account services are unavailable. */
 public final class Badges {
 
     private Badges() {}
-
-    /**
-     * Where the badges live now.
-     *
-     * They are a file in the project's GitHub Pages site. Adding or changing
-     * one is a commit, and every install picks it up on its next refresh.
-     */
-    public static final String SERVER = "https://fuckramochka.github.io/tiktokmi/api";
-
-    private static final String SOURCE = SERVER + "/badges.json";
-    private static final String FILES = SERVER + "/icon/";
-
-    private static final long EVERY = 2 * 60 * 1000L;
 
     /** One badge, as the file describes it. */
     public static final class Badge {
@@ -73,18 +43,7 @@ public static final String KEY = "badges_on";
     private static volatile Boolean cached;
 
     public static boolean isEnabled() {
-        Boolean known = cached;
-        if (known != null) return known;
-        try {
-            android.content.Context context = Margy.context();
-            if (context == null) return true;  // on until there is somewhere to read from
-            boolean on = context.getSharedPreferences(Margy.PREFS,
-                    android.content.Context.MODE_PRIVATE).getBoolean(KEY, true);
-            cached = on;
-            return on;
-        } catch (Throwable ignored) {
-            return true;
-        }
+        return false;
     }
 
     public static void setEnabled(boolean enabled) {
@@ -246,25 +205,7 @@ public static final String KEY = "badges_on";
      * TikTok has drawn anything.
      */
     public static synchronized void start(Context context) {
-        if (started) return;
-        started = true;
-
-        byte[] cached = Net.read(file(context));
-        if (cached != null) {
-            apply(cached, false);
-            prefetch(context);
-        }
-
-        final Handler handler = new Handler(Looper.getMainLooper());
-        final Context application = context.getApplicationContext();
-        handler.post(new Runnable() {
-            @Override
-            public void run() {
-                // a TikTok put away keeps running for hours: nothing is fetched for a screen nobody sees
-                if (Watch.here() != null) refresh(application);
-                handler.postDelayed(this, EVERY);
-            }
-        });
+        // No remote refresh or cached account authority is loaded.
     }
 
     /** What the server said last time, so it need not say it again. */
@@ -272,31 +213,10 @@ public static final String KEY = "badges_on";
 
     /** Ask the server again now, after something of ours changed there. */
     static void refresh() {
-        Context context = Margy.context();
-        if (context != null) refresh(context);
+
     }
 
-    private static void refresh(final Context context) {
-        Net.away("badges", new Runnable() {
-            @Override
-            public void run() {
-                // The server answers 304 when nothing has changed, which is
-                // most of the time -- so asking every two minutes costs a few
-                // hundred bytes rather than the whole list.
-                Net.Answer said = Net.fetch(SOURCE, tag);
-                if (said == null || said.unchanged) return;
-                tag = said.tag;
-                if (said.body == null) return;
-                if (apply(said.body, true)) {
-                    Net.save(file(context), said.body);
-                    prefetch(context);
-                    Diary.note("badges: " + known.size() + " accounts, "
-                            + numbered.length + " badges");
-                    told();
-                }
-            }
-        });
-    }
+
 
     /**
      * Somebody waiting to hear that the list has arrived.
@@ -330,9 +250,7 @@ public static final String KEY = "badges_on";
 
     /** Whether the offer is still open, by the server's clock and not ours. */
     public static boolean freeStillOpen() {
-        if (serverNow <= 0) return false;
-        long since = (android.os.SystemClock.elapsedRealtime() - readAt) / 1000;
-        return serverNow + since < freeUntil;
+        return false;
     }
 
     /**
@@ -482,35 +400,6 @@ public static final String KEY = "badges_on";
      * minute of network left a badge as a note until the app was restarted.
      */
     public static Bitmap picture(final Context context, final String path) {
-        if (path == null || path.length() == 0) return null;
-        long now = android.os.SystemClock.elapsedRealtime();
-        synchronized (pictures) {
-            Bitmap known = pictures.get(path);
-            if (known != null) return known;
-            Long when = asked.get(path);
-            if (when != null && now - when.longValue() < AGAIN) return null;
-            asked.put(path, Long.valueOf(now));
-        }
-
-        final File cache = new File(context.getFilesDir(), "tiktokmi/badges/" + name(path));
-        byte[] have = Net.read(cache);
-        if (have != null) {
-            Bitmap drawn = remember(path, have);
-            if (drawn != null) return drawn;
-            // a cached file that will not decode is not a picture, and keeping
-            // it meant the real one was never fetched again
-            cache.delete();
-        }
-
-        Net.away("badge picture", new Runnable() {
-            @Override
-            public void run() {
-                byte[] raw = Net.bytes(FILES + path);
-                if (raw == null) return;
-                Net.save(cache, raw);
-                remember(path, raw);
-            }
-        });
         return null;
     }
 

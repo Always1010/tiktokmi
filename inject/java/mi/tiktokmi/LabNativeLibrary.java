@@ -294,6 +294,16 @@ public final class LabNativeLibrary {
         if (current == null) return original;
         current.modelBound = true; Diary.note("library playback: page model bound"); return current.model;
     }
+    /** The panel reads the global handoff again after the page creates its operator. */
+    public static Object panelModel(Object panel, Object original) {
+        Session current = session;
+        if (current == null || !current.modelBound || !current.operatorBound) return original;
+        Object component = current.component.get();
+        if (component == null || NativeRead.field(component, "LLLILZ") != panel
+                || !active(current, current.host.get())) return original;
+        Diary.note("library playback: panel model bound");
+        return current.model;
+    }
     public static Object operator(Object component) {
         Session current = bind(component);
         if (current == null) {
@@ -325,7 +335,7 @@ public final class LabNativeLibrary {
         Session current = session; Activity host = current == null ? null : current.host.get();
         if (!active(current, host)) return null;
         Activity foreground = Watch.here();
-        if (foreground != null && foreground != host && (current.entered || !(foreground instanceof LabActivity))) return null;
+        if (foreground != null && foreground != host && (current.entered || foreground != current.origin.get())) return null;
         LocalSource source = current.sources.get(video);
         return source != null && source.file.isFile() && source.file.length() > 0 ? source.address : null;
     }

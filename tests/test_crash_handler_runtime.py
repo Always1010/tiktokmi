@@ -1,13 +1,48 @@
-import pathlib,subprocess,tempfile,shutil,unittest
-from test_archive_features_runtime import method
+"""Removing crash reporting must leave TikTok's native crash handler untouched."""
+import pathlib
+import shutil
+import unittest
+from test_author_network_runtime import run_java
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+STUBS = {
+    'android/content/Context.java': r'''package android.content;
+import java.io.File;import java.util.*;
+public class Context {
+ public final Prefs prefs=new Prefs();private File files;
+ public Context(){}public Context(File dir){files=dir;}
+ public File getFilesDir(){return files;}
+ public Prefs getSharedPreferences(String name,int mode){return prefs;}
+ public static class Prefs {
+  public final Map<String,Boolean> values=new HashMap<>();
+  public Prefs edit(){return this;}
+  public Prefs putBoolean(String k,boolean v){values.put(k,v);return this;}
+  public boolean getBoolean(String k,boolean v){return values.containsKey(k)?values.get(k):v;}
+  public void apply(){}
+ }
+}''',
+    'mi/tiktokmi/Margy.java': 'package mi.tiktokmi;class Margy{static final String PREFS="settings";}',
+}
+
+def report_sources():
+    sources=dict(STUBS)
+    sources['mi/tiktokmi/CrashReports.java']=(ROOT/'inject/java/mi/tiktokmi/CrashReports.java').read_text()
+    return sources
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
 class CrashHandlerTest(unittest.TestCase):
- @unittest.skipUnless(shutil.which('javac') and shutil.which('java'),'JDK required')
- def test_reporting_failure_never_suppresses_native_handler(self):
-  code='package mi.tiktokmi;import android.content.Context;import java.util.concurrent.atomic.AtomicBoolean;class CrashReports{static Context app;static boolean installed;static AtomicBoolean capturing=new AtomicBoolean();static boolean enabled(Context c){return true;}static void save(Throwable e){throw new RuntimeException("disk failed");}static void flush(){}'+method('CrashReports.java','static synchronized void start(')+'}'
-  files={'mi/tiktokmi/CrashReports.java':code,'android/content/Context.java':'package android.content;public class Context{public Context getApplicationContext(){return this;}}','android/os/Process.java':'package android.os;public class Process{public static int myPid(){return 1;}public static void killProcess(int i){}}','mi/tiktokmi/Test.java':"""package mi.tiktokmi;public class Test{public static void main(String[] args){final int[] nativeCalls={0};Thread.setDefaultUncaughtExceptionHandler((t,e)->nativeCalls[0]++);CrashReports.start(new android.content.Context());Thread.UncaughtExceptionHandler h=Thread.getDefaultUncaughtExceptionHandler();h.uncaughtException(Thread.currentThread(),new RuntimeException());h.uncaughtException(Thread.currentThread(),new RuntimeException());if(nativeCalls[0]!=2)throw new AssertionError("native crash chain suppressed");}}"""}
-  with tempfile.TemporaryDirectory() as directory:
-   work=pathlib.Path(directory)
-   __import__("android_doubles").with_mod(files)
-   for name,text in files.items():p=work/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf8')
-   out=subprocess.run(['javac','-source','8','-target','8','-d',directory]+[str(work/name) for name in files],capture_output=True,text=True);self.assertEqual(0,out.returncode,out.stderr)
-   out=subprocess.run(['java','-cp',directory,'mi.tiktokmi.Test'],capture_output=True,text=True);self.assertEqual(0,out.returncode,out.stderr)
+    def test_native_handler_is_never_replaced(self):
+        sources=report_sources()
+        sources['mi/tiktokmi/Test.java']=r'''package mi.tiktokmi;
+public class Test {
+ public static void main(String[] args){
+  android.content.Context c=new android.content.Context(new java.io.File(args[0]));
+  final int[] crashes={0};Thread.UncaughtExceptionHandler nativeHandler=(t,e)->crashes[0]++;
+  Thread.setDefaultUncaughtExceptionHandler(nativeHandler);
+  CrashReports.start(c);CrashReports.start(c);
+  if(Thread.getDefaultUncaughtExceptionHandler()!=nativeHandler)throw new AssertionError("native handler replaced");
+  nativeHandler.uncaughtException(Thread.currentThread(),new RuntimeException("test"));
+  if(crashes[0]!=1)throw new AssertionError("native crash path lost");
+ }
+}'''
+        run_java(self,sources)

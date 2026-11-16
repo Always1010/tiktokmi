@@ -1,3 +1,4 @@
+from network_doubles import with_network
 """Saved covers survive restarts; playback stays inside the selected result set."""
 import pathlib
 import shutil
@@ -66,6 +67,7 @@ public class Test{
  }
 }''',
         }
+        with_network(sources)
         for name in ("LabCue", "LabRecord", "LabStore", "LabCovers"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
         with tempfile.TemporaryDirectory() as directory:

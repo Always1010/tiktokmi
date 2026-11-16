@@ -8,13 +8,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Your own gradient: what it is, and telling the server about it.
- *
- * Who may have one is the server's decision, not this file's. The mod is an
- * apk anybody can edit, so the badge is checked where editing the apk does
- * not help, and so is the wait between changes.
- */
+/** Local colour helpers and compatibility for retired profile gradients. */
 public final class Gradient {
 
     /** How many colours a gradient may have, matching the server. */
@@ -50,65 +44,12 @@ public final class Gradient {
     }
 
     public static void save(final List<Integer> colours, final Said then) {
-        final String uid = Account.id();
-        final String token = Mine.token();
-        if (uid == null || token.length() == 0) {
-            if (then != null) then.said(false, Mine.PROVE);
-            return;
-        }
-        Net.away("gradient: save", new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = false;
-                String trouble = "";
-                try {
-                    JSONArray list = new JSONArray();
-                    for (Integer colour : colours) list.put(hex(colour));
-                    Net.Said said = Net.talk(Badges.SERVER + "/gradient",
-                            new JSONObject().put("uid", uid).put("token", token)
-                                    .put("colours", list).toString());
-                    if (said.ok()) {
-                        ok = true;
-                        Badges.refresh();
-                    } else {
-                        trouble = Mine.asksForProof(said)
-                                ? Mine.PROVE : Text.GRADIENT_REFUSED;
-                    }
-                } catch (Throwable error) {
-                    trouble = String.valueOf(error);
-                    Diary.note("gradient: " + error);
-                }
-                answer(then, ok, trouble);
-            }
-        });
+        answer(then, false, Text.GRADIENT_REFUSED);
     }
 
     /** Stop having one. */
     public static void drop(final Said then) {
-        final String uid = Account.id();
-        final String token = Mine.token();
-        if (uid == null || token.length() == 0) {
-            if (then != null) then.said(false, Mine.PROVE);
-            return;
-        }
-        Net.away("gradient: drop", new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = false;
-                String trouble = Text.GRADIENT_REFUSED;
-                try {
-                    Net.Said said = Net.talk(Badges.SERVER + "/gradient",
-                            new JSONObject().put("uid", uid).put("token", token)
-                                    .toString());
-                    ok = said.ok();
-                    if (ok) Badges.refresh();
-                    else if (Mine.asksForProof(said)) trouble = Mine.PROVE;
-                } catch (Throwable error) {
-                    Diary.note("gradient: " + error);
-                }
-                answer(then, ok, ok ? "" : trouble);
-            }
-        });
+        answer(then, false, Text.GRADIENT_REFUSED);
     }
 
     static String hex(int colour) {

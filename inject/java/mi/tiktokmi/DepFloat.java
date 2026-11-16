@@ -40,12 +40,7 @@ final class DepFloat {
     private static boolean open;
 
     static boolean isOn(Context context) {
-        try {
-            return context.getSharedPreferences(Margy.PREFS, Context.MODE_PRIVATE)
-                    .getBoolean(DepGame.KEY_FLOAT, false);
-        } catch (Throwable error) {
-            return false;
-        }
+        return false;
     }
 
     static void set(Context context, boolean on) {

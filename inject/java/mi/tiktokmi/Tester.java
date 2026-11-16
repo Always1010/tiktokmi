@@ -13,16 +13,7 @@ import android.widget.TextView;
 
 import java.util.List;
 
-/**
- * What a test build does that a release does not.
- *
- * The screen carries the account id, faint enough not to notice and plain
- * enough to survive a screenshot. It is redrawn every ten seconds so a shared
- * phone does not name the wrong person.
- *
- * The mod's settings open only for the supporter badge. TikTok itself is left
- * alone, so a leaked build is just TikTok.
- */
+/** Local test-build presentation without remote account entitlement checks. */
 public final class Tester {
 
     /** The badge that makes a test build yours. */
@@ -46,24 +37,12 @@ public final class Tester {
 
     /** The account's own list, hidden badges included. */
     public static boolean allowed() {
-        if (!on()) return true;
-        try {
-            List<Mine.Held> held = Mine.held();
-            for (Mine.Held one : held) {
-                if (SUPPORTER.equals(one.id)) return true;
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
+        return true;
     }
 
     /** Whether the answer is known yet, as opposed to known to be no. */
     public static boolean asked() {
-        try {
-            return Mine.anything() || Mine.everAsked();
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return true;
     }
 
     // ------------------------------------------------------------ the mark

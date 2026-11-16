@@ -976,6 +976,21 @@ def rewrite_anchored(root: str) -> Dict[str, int]:
                     if hits:counts["native comment selection item"]=hits
                     return body
                 text=re.sub(r"(?ms)^\.method public final oX\(Ljava/util/List;\)V.*?^\.end method",native_comment_items,text)
+            if "Lcom/ss/android/ugc/aweme/detail/panel/DetailFragmentPanel;" in declaration:
+                def library_panel_model(match):
+                    body = match.group(0)
+                    bridge = "Lmi/tiktokmi/LabNativeLibrary;->panelModel(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+                    if bridge in body:
+                        counts["native library panel model"] = 1
+                        return body
+                    hook = ("    invoke-static/range {p0 .. p1}, " + bridge + "\n"
+                            "    move-result-object p1\n    check-cast p1, LX/0sN6;\n")
+                    body, hits = re.subn(r"(?m)^(    (?:move|const|invoke|sget|iget|new|return|if|check)[\w/-]*(?: |$))",
+                                         lambda m: hook + m[0], body, count=1)
+                    if hits:
+                        counts["native library panel model"] = 1
+                    return body
+                text = re.sub(r"(?ms)^\.method public y\(LX/0sN6;\)Ljava/util/List;\n.*?^\.end method", library_panel_model, text)
             if "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration or "Lcom/ss/android/ugc/aweme/feed/model/Video;" in declaration:
                 factory = "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;" in declaration
                 if factory:
@@ -1859,6 +1874,7 @@ def carries_an_anchor(dex: bytes) -> bool:
     return (any(anchor.encode() in dex for anchor, *_rest in ANCHORED_SOURCES)
             or defines(dex, DOUBLE_TAP_CLASS)
             or defines(dex, "Lcom/ss/android/ugc/aweme/detail/platform/DetailPageComponent;")
+            or defines(dex, "Lcom/ss/android/ugc/aweme/detail/panel/DetailFragmentPanel;")
             or defines(dex, "Lcom/ss/android/ugc/aweme/feed/model/Video;")
             or defines(dex, BACKGROUND_MODE_CLASS)
             or defines(dex, BACKGROUND_SERVICE)
@@ -2399,6 +2415,7 @@ def rewrite_targets() -> List[str]:
     out.append(LAB_BACK_ROUTE)
     out.append(LAB_KEY_ROUTE)
     out.append("Lmi/tiktokmi/LabNativeLibrary;->model(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+    out.append("Lmi/tiktokmi/LabNativeLibrary;->panelModel(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
     out.append("Lmi/tiktokmi/LabNativeLibrary;->pageDestroyed(Ljava/lang/Object;)V")
     out.extend(["%s->title()Ljava/lang/String;" % SETTINGS_CELL,
                 "%s->again(Ljava/lang/Object;ZZI)Ljava/lang/Object;" % SETTINGS_CELL,

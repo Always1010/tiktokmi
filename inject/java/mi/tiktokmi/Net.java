@@ -23,18 +23,29 @@ public final class Net {
     private static final int TIMEOUT = 15000;
     private static final int LIMIT = 4 * 1024 * 1024;
 
-    private static boolean secure(String address) {
+    /** Retired project services must not be contacted, including through saved URLs. */
+    public static boolean allowed(String address) {
         try {
             java.net.URI uri = new java.net.URI(address);
-            boolean okay = "https".equalsIgnoreCase(uri.getScheme())
-                    && uri.getHost() != null && uri.getUserInfo() == null;
-            if (!okay) Diary.note("network: refused non-HTTPS endpoint");
-            return okay;
-        } catch (Throwable error) {
-            Diary.note("network: invalid endpoint");
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                    || uri.getUserInfo() != null) return false;
+            String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+            if (host.equals("fuckramochka.github.io") || host.endsWith(".fuckramochka.github.io")) return false;
+            String path = new java.net.URI(null, null, uri.getPath(), null).normalize().getPath();
+            if (host.equals("raw.githubusercontent.com") || host.equals("github.com")
+                    || host.equals("www.github.com") || host.equals("api.github.com")) {
+                String lower = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+                if (lower.equals("/fuckramochka") || lower.startsWith("/fuckramochka/")
+                        || lower.equals("/repos/fuckramochka") || lower.startsWith("/repos/fuckramochka/")) return false;
+            }
+            return true;
+        } catch (Exception error) {
             return false;
         }
     }
+
+    private static boolean secure(String address) { return allowed(address); }
 
     /** Run something on a thread of the mod's own, named so it is findable. */
     public static void away(final String what, final Runnable work) {
@@ -195,7 +206,9 @@ public final class Net {
     public static Said talk(String url, String json) {
         java.net.HttpURLConnection link = null;
         try {
+            if (!allowed(url) || json == null) return new Said(0, "");
             link = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            link.setInstanceFollowRedirects(false);
             link.setConnectTimeout(15000);
             link.setReadTimeout(40000);
             link.setRequestMethod("POST");
@@ -240,7 +253,9 @@ public final class Net {
     public static Said deliver(String url, String kind, byte[] body) {
         java.net.HttpURLConnection link = null;
         try {
+            if (!allowed(url) || body == null) return new Said(0, "");
             link = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            link.setInstanceFollowRedirects(false);
             link.setConnectTimeout(15000);
             link.setReadTimeout(60000);
             link.setRequestMethod("POST");

@@ -41,11 +41,7 @@ final class BioProof {
 
     /** Whether this TikTok has the bio-saving call this was written against. */
     static boolean available() {
-        try {
-            return Margy.context() != null && NativeBio.available();
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return false;
     }
 
     private static SharedPreferences prefs() {
@@ -67,85 +63,7 @@ final class BioProof {
     }
 
     static void start(final Done done) {
-        final String uid = Account.liveId();
-        if (uid == null) {
-            tell(done, false, Text.PROVE_NO_ACCOUNT);
-            return;
-        }
-        if (!busy.compareAndSet(false, true)) {
-            tell(done, false, Text.PROVE_AUTO_BUSY);
-            return;
-        }
-        Net.away("proof: by itself", new Runnable() {
-            @Override
-            public void run() {
-                boolean proved = false;
-                String said = Text.PROVE_AUTO_STOPPED;
-                try {
-                    if (Proof.proved() && !pending(uid)) {
-                        proved = true;
-                        said = Text.PROVE_OK;
-                        return;
-                    }
-                    String key = PREFIX + uid;
-                    if (!pending(uid)) {
-                        String code = code();
-                        if (code.length() == 0) {
-                            said = Text.PROVE_AUTO_NO_CODE;
-                            return;
-                        }
-                        String original = NativeBio.bio(uid);
-                        String extra = NativeBio.extras(uid);
-                        String next = temporary(original, code);
-                        // on disk before the profile is touched: the old text
-                        // has to outlive the app being killed half way
-                        if (!prefs().edit().putString(key + "_original", original)
-                                .putString(key + "_temporary", next)
-                                .putString(key + "_extra", extra).commit()) {
-                            said = Text.PROVE_AUTO_STOPPED;
-                            return;
-                        }
-                    }
-                    String original = prefs().getString(key + "_original", "");
-                    String next = prefs().getString(key + "_temporary", "");
-                    String current = NativeBio.bio(uid);
-                    if (original.equals(current)) {
-                        if (!NativeBio.save(uid, original, next,
-                                prefs().getString(key + "_extra", "null"))) {
-                            said = Text.PROVE_AUTO_NOT_SAVED;
-                            return;
-                        }
-                    } else if (!next.equals(current)) {
-                        // somebody edited the bio meanwhile; it is theirs
-                        said = Text.PROVE_AUTO_CHANGED;
-                        return;
-                    }
-                    prefs().edit().putBoolean(key + "_confirmed", true).commit();
-
-                    for (int look = 0; look < LOOKS && !proved
-                            && uid.equals(Account.liveId()); look++) {
-                        // the public page lags the app by a few seconds
-                        Thread.sleep(BETWEEN);
-                        proved = check(Proof.wantsName() ? handle(uid) : "");
-                    }
-                    restore(uid);
-                    said = proved ? Text.PROVE_OK : Text.PROVE_AUTO_NOT_FOUND;
-                } catch (IllegalArgumentException refused) {
-                    said = refused.getMessage();
-                } catch (Throwable error) {
-                    Diary.note("proof by itself: " + error);
-                    try {
-                        if (pending(uid)) restore(uid);
-                    } catch (Throwable ignored) {
-                    }
-                } finally {
-                    busy.set(false);
-                    later(uid, 0);
-                    Diary.note("proof by itself: " + (proved ? "proved" : said));
-                    tell(done, proved, said);
-                }
-            }
-        });
+        tell(done, false, Text.PROVE_FAILED);
     }
 
     // ------------------------------------------------ Proof, from a worker

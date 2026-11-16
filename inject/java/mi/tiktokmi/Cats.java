@@ -25,17 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * A cat, for anyone who taps the title enough times.
- *
- * Cats easter egg: the list and photographs are read out of the repository,
- * so a cat added there turns up here too, with nobody rebuilding anything.
- *
- * The count is five, and they have to be in a row -- more than a second
- * between two taps and the count starts again. Somebody who taps a heading
- * twice by accident will never reach it; somebody who is trying will reach it
- * at once.
- */
+/** A bundled cat picture and sound, available without network access. */
 public final class Cats {
 
     private Cats() {}
@@ -43,8 +33,6 @@ public final class Cats {
     private static final int NEEDED = 5;
     private static final long GAP = 1000;
 
-    private static final String REPOSITORY = "https://fuckramochka.github.io/tiktokmi/cats/";
-    private static final String LIST = REPOSITORY + "cats.json";
 
     /** One cat: a photograph, what it is called, and who brought it. */
     private static final class Cat {
@@ -140,18 +128,9 @@ public final class Cats {
 
     private static void fetch(final Context context) {
         if (!known.isEmpty()) return;
-        final File cache = new File(context.getFilesDir(), "tiktokmi/cats.json");
-        byte[] have = Net.read(cache);
-        if (have != null && apply(have)) return;
-
-        Net.away("cats", new Runnable() {
-            @Override
-            public void run() {
-                byte[] raw = Net.bytes(LIST);
-                if (raw == null) return;
-                if (apply(raw)) Net.save(cache, raw);
-            }
-        });
+        List<Cat> local = new ArrayList<Cat>();
+        local.add(new Cat("tilcayo.png", "Tilcayo", ""));
+        known = local;
     }
 
     private static boolean apply(byte[] json) {
@@ -204,18 +183,19 @@ public final class Cats {
         });
     }
 
-    /** The fat tilcayo himself, for the widget. Fetched if this phone has not met him. */
+    /** The bundled tilcayo picture for the widget. */
     static byte[] fat(Context context) {
         return picture(context, "tilcayo.png");
     }
 
     private static byte[] picture(Context context, String path) {
-        File cache = new File(context.getFilesDir(), "tiktokmi/cats/" + name(path));
-        byte[] have = Net.read(cache);
-        if (have != null) return have;
-        byte[] raw = Net.bytes(REPOSITORY + path);
-        if (raw != null) Net.save(cache, raw);
-        return raw;
+        if (!"tilcayo.png".equals(path)) return null;
+        for (int i = 0; i < Shots.KEYS.length; i++) if ("tilcayo".equals(Shots.KEYS[i])) {
+            StringBuilder png = new StringBuilder();
+            for (String part : Shots.PNG[i]) png.append(part);
+            return android.util.Base64.decode(png.toString(), android.util.Base64.DEFAULT);
+        }
+        return null;
     }
 
     private static String name(String path) {

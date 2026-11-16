@@ -25,29 +25,8 @@ import java.util.zip.ZipInputStream;
 import mi.tiktokmi.plugin.MargyPlugin;
 import mi.tiktokmi.plugin.PluginContext;
 
-import dalvik.system.DexClassLoader;
 
-/**
- * Other people's code, running inside this one.
- *
- * A plugin is a zip -- `.mtp` -- holding a manifest, a dex and, if it likes, an
- * icon. Installing one unpacks it into the app's own files; switching it on
- * loads its dex with `DexClassLoader` and calls the hooks in `MargyPlugin`.
- *
- * TikTok Mi's plugins are Java, and these are not, for a reason that is about
- * repacking rather than taste: an older fork built its own apk, so a Python
- * runtime could go in at build time. TikTok Mi edits an apk somebody else
- * built, and a Python runtime would mean carrying CPython's native libraries
- * and its standard library into a 340 MB archive whose alignment is not ours to
- * decide. `DexClassLoader` is an ordinary Android API that costs nothing and
- * needs no root, so the format is the same shape -- manifest, icon, metadata,
- * a list with switches -- with a dex where the `main.py` would be.
- *
- * There is no sandbox. A plugin runs with everything TikTok has: its files, its
- * network, its session. The manifest says who wrote it; nothing here checks
- * that it is true. This is written the same way in the documentation, in the
- * settings screen and here, because it is the whole risk in one sentence.
- */
+/** Local command plugins remain available; binary plugin execution is disabled. */
 public final class Plugins {
 
     private Plugins() {}
@@ -185,9 +164,7 @@ public final class Plugins {
     }
 
     public static boolean isEnabled(String id) {
-        Context context = Margy.context();
-        if (context == null) return false;
-        return prefs(context).getBoolean(id, false);
+        return false;
     }
 
     public static synchronized boolean openSettings(String id,Activity activity) {
@@ -253,7 +230,8 @@ public final class Plugins {
     public static synchronized void setEnabled(String id, boolean enabled) {
         Context context = Margy.context();
         if (context == null) return;
-        prefs(context).edit().putBoolean(id, enabled).apply();
+        enabled = false;
+        prefs(context).edit().putBoolean(id, false).apply();
         if (!read) scan(context);
         for (Live live : installed) {
             if (!live.info.id.equals(id)) continue;
@@ -356,49 +334,8 @@ public final class Plugins {
     }
 
     private static boolean start(Context context, Live live) {
-        Info info = live.info;
-        try {
-            File dex = new File(info.folder, DEX);
-            if (!dex.isFile()) {
-                info.trouble = "no " + DEX + " in the plugin";
-                return false;
-            }
-            PluginAudit.Report inspection=PluginAudit.folder(info.folder);
-            info.safety=inspection.summary();
-            // Android 14 refuses to load a dex anyone could still write to
-            if (dex.canWrite()) dex.setReadOnly();
-
-            ClassLoader loader = new DexClassLoader(
-                    dex.getAbsolutePath(),
-                    context.getCodeCacheDir().getAbsolutePath(),
-                    null,
-                    Plugins.class.getClassLoader());
-
-            Class<?> type = loader.loadClass(info.entry);
-            Object made = type.getDeclaredConstructor().newInstance();
-            if (!(made instanceof MargyPlugin)) {
-                info.trouble = info.entry + " does not extend MargyPlugin";
-                return false;
-            }
-            MargyPlugin plugin = (MargyPlugin) made;
-            plugin.attach(new PluginContext(context.getApplicationContext(), info.id,
-                    info.folder, new PluginContext.Diarist() {
-                @Override
-                public void note(String line) {
-                    Diary.note(line);
-                }
-            }));
-            plugin.onStart(context);
-            claim(info);
-            live.instance = plugin;
-            live.settings = plugin;
-            info.trouble = null;
-            return true;
-        } catch (Throwable error) {
-            info.trouble = String.valueOf(error);
-            Diary.note("plugin " + info.id + " would not start: " + error);
-            return false;
-        }
+        live.info.trouble = "Binary plugins are disabled because they can access the network";
+        return false;
     }
 
     /** The running set, as an array the hot hooks can walk without locking. */

@@ -232,6 +232,7 @@ final class LabJobs {
         throw new Failure("视频下载失败或地址已过期，请回到原视频后重试");
     }
     private static URL safeUrl(String value)throws Exception{
+        if(!Net.allowed(value))throw new IOException();
         URL u=new URL(value);if(!"https".equalsIgnoreCase(u.getProtocol())||u.getHost().isEmpty()||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443))throw new IOException();return u;
     }
     private static void fetch(String value,File target,Job job)throws Exception{

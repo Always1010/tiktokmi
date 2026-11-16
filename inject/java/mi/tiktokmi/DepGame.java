@@ -10,16 +10,7 @@ import org.json.JSONObject;
 
 import java.util.Random;
 
-/**
- * The Dep Calculator's money, which is not on the phone.
- *
- * The balance, the reels, the cards and the wheel are all on the server: there
- * is a badge at the end of this, and a badge that could be had by editing a
- * number in a file would not be worth having. So nothing here decides
- * anything. A turn is a question to the server, signed with the key a proved
- * account holds, and what comes back is shown. The reels turn on the screen
- * while the answer is on its way and stop where the server says they stopped.
- */
+/** Local UI compatibility after the remote game service was removed. */
 final class DepGame {
 
     private DepGame() {}
@@ -47,38 +38,11 @@ final class DepGame {
 
     /** Whether this account has proved itself, which is what playing takes. */
     static boolean verified() {
-        try {
-            return Account.id() != null && Mine.token().length() > 0;
-        } catch (Throwable error) {
-            return false;
-        }
+        return false;
     }
 
     static void ask(final String action, final JSONObject extra, final Heard then) {
-        final String uid = Account.id();
-        final String token = uid == null ? "" : Mine.token();
-        if (uid == null || token.length() == 0) {
-            MAIN.post(() -> then.heard(403, null));
-            return;
-        }
-        Net.away("dep: " + action, () -> {
-            int code = 0;
-            JSONObject out = null;
-            try {
-                JSONObject body = extra == null ? new JSONObject() : extra;
-                body.put("uid", uid).put("token", token).put("do", action);
-                Net.Said said = Net.talk(Badges.SERVER + "/dep", body.toString());
-                code = said.code;
-                if (said.body != null && said.body.length() > 0) out = new JSONObject(said.body);
-                if (code == 403) Mine.asksForProof(said);
-                if (out != null && out.has("balance")) read(out);
-            } catch (Throwable error) {
-                Diary.note("dep: " + error);
-            }
-            final int heard = code;
-            final JSONObject answer = out;
-            MAIN.post(() -> then.heard(heard, answer));
-        });
+        if (then != null) MAIN.post(() -> then.heard(503, null));
     }
 
     private static void read(JSONObject said) {

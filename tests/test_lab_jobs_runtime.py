@@ -1,3 +1,4 @@
+from network_doubles import with_network
 """Shared subtitle checkpoints must gate every paid summary and question request."""
 import pathlib
 import shutil
@@ -232,6 +233,7 @@ class LabJobsRuntimeTest(unittest.TestCase):
         }
         for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi", "LabSubtitleReading", "LabAiConfig", "LabModels"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
+        with_network(sources)
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             for name, source in sources.items():
