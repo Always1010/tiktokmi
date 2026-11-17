@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from test_lab_menu_appearance_runtime import SOURCES
+from test_lab_subtitle_appearance_runtime import typography_sources
 from test_lab_store_runtime import JSON_ARRAY, JSON_OBJECT
 from test_lab_summary_window_runtime import SUMMARY_DOUBLES
 
@@ -26,6 +27,16 @@ def sources():
     doubles["android/widget/TextView.java"] = doubles["android/widget/TextView.java"].replace(
         "public void setTextSize(float v){}", "public void setTextSize(float v){}public void setTextColor(int c){textColor=c;}public void setGravity(int g){}"
     )
+    doubles["android/widget/TextView.java"] = doubles["android/widget/TextView.java"].replace(
+        "public void setTextSize(float v){}", "public float size,multiplier;public android.graphics.Typeface face;public void setTextSize(float v){size=v;}public void setBreakStrategy(int n){}public void setHyphenationFrequency(int n){}public void setIncludeFontPadding(boolean b){}public void setLineSpacing(float e,float m){multiplier=m;}public void setTypeface(android.graphics.Typeface f){face=f;}"
+    )
+    doubles["android/view/View.java"] = doubles["android/view/View.java"].replace("public int getTop()", "public int topPadding;public int getTop()").replace("public void setPadding(int a,int b,int c,int d){}", "public void setPadding(int a,int b,int c,int d){topPadding=b;}")
+    doubles["android/view/ViewGroup.java"] = doubles["android/view/ViewGroup.java"].replace("public int getChildCount()", "public int indexOfChild(View v){return children.indexOf(v);}public int getChildCount()")
+    doubles.update({k:v for k,v in typography_sources().items() if k != "android/text/Layout.java"})
+    doubles["android/text/Layout.java"] = doubles["android/text/Layout.java"].replace("public class Layout{", "public class Layout{public static final int BREAK_STRATEGY_SIMPLE=0,HYPHENATION_FREQUENCY_NONE=0;")
+    doubles["android/content/Context.java"] = doubles["android/content/Context.java"].replace("public class Context{", "public class Context{public android.content.res.Resources getResources(){return new android.content.res.Resources();}")
+    doubles["android/content/res/Resources.java"] = "package android.content.res;public class Resources{public Configuration getConfiguration(){return new Configuration();}}"
+    doubles["android/content/res/Configuration.java"] = "package android.content.res;public class Configuration{public float fontScale=1f;}"
     doubles["android/graphics/drawable/Drawable.java"] = "package android.graphics.drawable;public class Drawable{}"
     doubles["android/widget/ImageButton.java"] = """package android.widget;public class ImageButton extends android.view.View{
 public android.graphics.drawable.Drawable drawable=new android.graphics.drawable.Drawable();public ImageButton(android.content.Context c){super(c);}
@@ -69,6 +80,7 @@ public class Test {
  static LabRecord record(){LabRecord r=new LabRecord();r.cues.add(new LabCue(1,0,2500,"One.","一句。"));r.cues.add(new LabCue(2,4000,10000,"Two.","二句。"));return r;}
  static void layout(LabTranscript t)throws Exception{ScrollView s=(ScrollView)get(t,"scroll");s.width=340;s.height=450;t.rows.top=240;t.rows.height=t.rows.getChildCount()*70;((View)get(t,"controls")).top=160;((View)get(t,"controls")).height=50;for(int i=0;i<t.rows.getChildCount();i++)t.rows.getChildAt(i).top=i*70;}
  static void drain(){View.drainPosts();}
+ static void scrollReset(LabTranscript t)throws Exception{((ScrollView)get(t,"scroll")).smooth=0;}
  public static void main(String[] args)throws Exception{
   LabConfig.prefs.edit().putString("subtitle_segmentation","original").apply();
   LabTranscript t=reader();t.addControls();t.content.addView(t.rows);LabRecord r=record();t.bind(r,r.cues,true);t.start();drain();
@@ -77,11 +89,18 @@ public class Test {
   check(((ScrollView)get(t,"scroll")).getScrollY()==166,"first completed layout positions the current sentence below sticky controls");
   ScrollView scroll=(ScrollView)get(t,"scroll");View first=t.rows.getChildAt(0),second=t.rows.getChildAt(2);
   check(first.selected&&!second.selected&&LabPlayback.toggles==0&&opens==0,"opening highlights native time without touching playback");
-  int rows=t.rows.getChildCount();LabPlayback.position=4500;Lab.MAIN.tick();drain();
+  TextView zh=(TextView)((java.util.List<?>)get(t,"chinese")).get(0),en=(TextView)((java.util.List<?>)get(t,"original")).get(0);
+  check(((LinearLayout)first).getChildAt(1)==en&&en.size==20&&zh.size==18,"reader uses source-first shared typography");
+  LabSubtitleAppearance appearance=LabSubtitleAppearance.read(LabConfig.prefs);appearance.order="chinese_first";appearance.original.size=28;appearance.original.family="serif";appearance.original.lineHeight=180;appearance.chinese.size=15;appearance.gap=19;appearance.save(LabConfig.prefs);
+  Lab.MAIN.tick();drain();
+  check(t.rows.getChildAt(0)==first&&((LinearLayout)first).getChildAt(1)==zh&&en.size==28&&zh.size==15&&en.face.family.equals("serif")&&en.multiplier==1.8f&&en.topPadding==19,"style refresh updates unchanged cues in place and uses language metrics");
+  scrollReset(t);int rows=t.rows.getChildCount();LabPlayback.position=4500;Lab.MAIN.tick();drain();
   check(!first.selected&&second.selected&&scroll.smooth==1,"new sentence highlights and smoothly follows");
   check(t.rows.getChildAt(0)==first&&t.rows.getChildCount()==rows,"time updates keep original row nodes");
   scroll.onGenericMotionEvent(new MotionEvent(MotionEvent.ACTION_SCROLL,20,20));scroll.scrollTo(0,37);LabPlayback.position=1000;Lab.MAIN.tick();drain();
   check(first.selected&&scroll.getScrollY()==37&&((View)get(t,"returnToCue")).visibility==View.VISIBLE,"manual reading keeps position while highlighting continues");
+  appearance.original.size=24;appearance.order="source_first";appearance.save(LabConfig.prefs);Lab.MAIN.tick();drain();
+  check(scroll.getScrollY()==37&&(boolean)get(t,"detached")&&LabPlayback.toggles==0,"changing style preserves manual reading and playback state");
   ((View)get(t,"returnToCue")).performClick();drain();check(scroll.getScrollY()!=37&&((View)get(t,"returnToCue")).visibility==View.GONE,"return finds the playing cue and resumes following");
   ((View)get(t,"play")).performClick();check(!LabPlayback.playing&&LabPlayback.toggles==1,"pause controls only existing player");
   second.performClick();drain();check(LabPlayback.position==4000&&!LabPlayback.playing&&closes==0&&opens==0,"sentence seek keeps panel and pause state");

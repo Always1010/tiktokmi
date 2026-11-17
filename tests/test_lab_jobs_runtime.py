@@ -203,9 +203,118 @@ public class Test {
 }'''
 
 
+SCHEDULING_HARNESS = r'''package mi.tiktokmi;
+import java.io.*;import java.net.*;import java.util.*;import java.util.concurrent.*;import javax.net.ssl.*;import org.json.*;
+public class Test {
+ static android.content.Context context;static String speechId="";static int speech;
+ static final Map<String,Gate> gates=new ConcurrentHashMap<>();
+ static class Gate {
+  final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+  volatile boolean interrupted,fail,images;volatile Thread thread;volatile int requests;volatile String model="",authorization="";
+ }
+ static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
+ static void await(CountDownLatch latch,String message)throws Exception{check(latch.await(3,TimeUnit.SECONDS),message);}
+ static void done(LabRecord r)throws Exception{long end=System.nanoTime()+3_000_000_000L;while(LabJobs.busy(r)){check(System.nanoTime()<end,"job timeout: "+r.id);Thread.sleep(2);}}
+ static Gate gate(String purpose,String id,boolean ready){Gate g=new Gate();if(ready)g.release.countDown();gates.put(purpose+"/"+id,g);return g;}
+ static LabRecord record(String id,boolean original,boolean translated)throws Exception{
+  LabRecord r=new LabRecord();r.scope="account";r.id=id;r.title=id;LabStore.remember(context,r);
+  try(FileOutputStream out=new FileOutputStream(LabStore.video(context,r))){out.write(1);}
+  return LabStore.update(context,r.scope,r.id,v->{if(original){v.transcriptionComplete=true;v.asrModel="whisper-1";v.cues.add(new LabCue(0,0,1000,"English "+id+".",translated?"译文":""));}});
+ }
+ static void result(LabRecord r,boolean visual)throws Exception{LabRecord saved=LabStore.get(context,r.scope,r.id);check((visual?saved.visualSummary:saved.summary).equals("answer-"+r.id),"answer stays with its video: "+r.id);check(LabJobs.status(r).equals("已完成"),"successful status: "+r.id);}
+ static LabJobs.Task dependency(LabRecord r){for(LabJobs.Task t:LabJobs.tasks(r.scope))if(t.id.equals(r.id)&&t.state==LabJobs.State.DEPENDENT)return t;throw new AssertionError("missing dependency");}
+ static JSONObject output(String text)throws Exception{return new JSONObject().put("status","completed").put("output",new JSONArray().put(new JSONObject().put("type","message").put("content",new JSONArray().put(new JSONObject().put("type","output_text").put("text",text)))));}
+ static class Connection extends HttpsURLConnection {
+  final ByteArrayOutputStream posted=new ByteArrayOutputStream();String result;int code=200;
+  Connection(URL u){super(u);}
+  public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
+  public String getCipherSuite(){return "test";}public java.security.cert.Certificate[] getLocalCertificates(){return null;}public java.security.cert.Certificate[] getServerCertificates(){return null;}
+  public OutputStream getOutputStream(){return posted;}
+  public synchronized int getResponseCode()throws IOException{
+   if(result!=null)return code;
+   try{
+    check(url.getHost().equals("api.openai.com"),"all network uses a simulated API connection");
+    if(url.getPath().endsWith("transcriptions")){speech++;result=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("start",0).put("end",1).put("text","English "+speechId+"."))).toString();return code;}
+    JSONObject body=new JSONObject(posted.toString("UTF-8"));String content=body.getJSONArray("input").getJSONObject(0).getString("content");
+    boolean translation=body.optJSONObject("text")!=null&&body.getJSONObject("text").optJSONObject("format")!=null;
+    String id;JSONArray entries=null;
+    if(translation){entries=new JSONObject(content).getJSONArray("entries");String original=entries.getJSONObject(0).getString("text");id=original.substring("English ".length(),original.length()-1);}
+    else id=content.substring("Video title: ".length(),content.indexOf('\n'));
+    Gate g=gates.get((translation?"translation/":"summary/")+id);check(g!=null,"registered request for "+id);g.requests++;g.thread=Thread.currentThread();g.model=body.getString("model");g.authorization=getRequestProperty("Authorization");g.images=body.toString().contains("input_image");g.entered.countDown();
+    try{check(g.release.await(3,TimeUnit.SECONDS),"response timeout: "+id);}catch(InterruptedException e){g.interrupted=true;throw new IOException(e);}
+    if(g.fail){code=503;result="{}";return code;}
+    if(translation){JSONArray cues=new JSONArray();for(int i=0;i<entries.length();i++)cues.put(new JSONObject().put("id",entries.getJSONObject(i).get("id")).put("translation","译文"));result=output(new JSONObject().put("cues",cues).toString()).toString();}
+    else result=output("answer-"+id).toString();return code;
+   }catch(Exception e){throw new IOException(e);}
+  }
+  public InputStream getInputStream()throws IOException{getResponseCode();return new ByteArrayInputStream(result.getBytes("UTF-8"));}
+ }
+ public static void main(String[] args)throws Exception{
+  URL.setURLStreamHandlerFactory(protocol->protocol.equals("https")?new URLStreamHandler(){protected URLConnection openConnection(URL u){return new Connection(u);}}:null);
+  context=new android.content.Context(new File(args[0]));
+  Gate ga=gate("summary","A",false),gb=gate("summary","B",false),gc=gate("summary","C",true);
+  LabRecord a=record("A",true,true),b=record("B",true,true),c=record("C",true,true);
+  LabJobs.summarize(context,a,false);await(ga.entered,"A starts");LabJobs.summarize(context,b,false);await(gb.entered,"B starts before A finishes");
+  check(ga.thread!=gb.thread&&LabJobs.busy(a)&&LabJobs.busy(b),"two distinct videos execute concurrently");LabJobs.summarize(context,c,false);
+  check(gc.entered.getCount()==1&&LabJobs.activity("account").contains("等待中 1")&&LabJobs.tasks("other-account").isEmpty(),"third waits and snapshots respect account scope");
+  gb.release.countDown();done(b);await(gc.entered,"C starts after B");done(c);result(b,false);result(c,false);check(LabJobs.busy(a)&&!ga.interrupted,"later videos finish without cancelling A");ga.release.countDown();done(a);result(a,false);
+
+  Gate gd=gate("summary","D",false),ge=gate("summary","E",false);LabRecord d=record("D",true,true),e=record("E",true,true);
+  LabJobs.summarize(context,d,false);await(gd.entered,"D starts");LabJobs.summarize(context,e,false);await(ge.entered,"E starts");List<LabRecord> queued=new ArrayList<>();
+  for(int i=0;i<6;i++){String id="Q"+i;gate("summary",id,true);LabRecord r=record(id,true,true);queued.add(r);check(LabJobs.summarize(context,r,false),"accept queued task");}
+  LabRecord overflow=record("overflow",true,true);gate("summary","overflow",true);check(!LabJobs.summarize(context,overflow,false)&&LabJobs.status(overflow).contains("队列已满"),"overflow rejects new work");
+  LabJobs.cancel(queued.get(0));check(!LabJobs.busy(queued.get(0)),"queued cancellation finishes immediately");check(LabJobs.summarize(context,overflow,false),"cancel immediately frees admission and executor capacity");
+  gd.release.countDown();ge.release.countDown();done(d);done(e);for(LabRecord r:queued)done(r);done(overflow);result(overflow,false);check(gates.get("summary/Q0").requests==0&&!gd.interrupted&&!ge.interrupted,"queued cancel only affects the selected task");
+
+  speechId="chain";Gate translation=gate("translation","chain",false),summary=gate("summary","chain",true);LabRecord chain=record("chain",false,false);
+  LabConfig.secret="subtitle-credential";LabJobs.generate(context,chain);await(translation.entered,"subtitles reach translation after transcription");
+  LabConfig.secret="summary-credential";LabConfig.answerModel="captured-model";
+  check(LabJobs.canSummarize(chain)&&LabJobs.summarize(context,chain,true),"summary can follow busy subtitles");dependency(chain);
+  check(!LabJobs.canSummarize(chain)&&!LabJobs.summarize(context,chain,true)&&summary.requests==0,"duplicate clicks never add a second dependent summary or run early");
+  LabConfig.secret="later-credential";LabConfig.answerModel="later-model";translation.release.countDown();done(chain);result(chain,true);
+  check(speech==1&&translation.requests==1&&summary.requests==1&&summary.images&&LabAudio.frameCalls==1,"chained summary reuses a single transcription and translation, with explicitly selected frames");
+  check(summary.model.equals("captured-model")&&summary.authorization.equals("Bearer summary-credential"),"dependent summary captures its own configuration and credential at click time");
+
+  Gate fail=gate("translation","failure",false),notStarted=gate("summary","failure",true);fail.fail=true;LabRecord failed=record("failure",true,false);
+  LabJobs.generate(context,failed);await(fail.entered,"failing subtitle stage starts");check(LabJobs.summarize(context,failed,false),"register dependency before failure");fail.release.countDown();done(failed);
+  check(notStarted.requests==0&&!LabStore.get(context,failed.scope,failed.id).error.isEmpty(),"failed subtitles never start paid summary");
+  for(LabJobs.Task t:LabJobs.tasks(failed.scope))if(t.id.equals(failed.id))check(!t.busy,"failed chain releases both tasks");
+
+  Gate cancelTranslation=gate("translation","cancel",false),cancelSummary=gate("summary","cancel",true);LabRecord cancel=record("cancel",true,false);
+  LabJobs.generate(context,cancel);await(cancelTranslation.entered,"cancellable subtitles start");LabJobs.summarize(context,cancel,false);LabJobs.Task stale=dependency(cancel);LabJobs.cancel(stale);
+  check(LabJobs.busy(cancel)&&!cancelTranslation.interrupted&&LabJobs.canSummarize(cancel),"cancelling pending summary leaves subtitles running");LabJobs.summarize(context,cancel,false);LabJobs.cancel(stale);
+  check(!LabJobs.canSummarize(cancel),"stale cancellation cannot cancel the replacement dependency");LabJobs.cancel(cancel);done(cancel);
+  check(cancelSummary.requests==0&&cancelTranslation.interrupted,"whole-video cancellation stops its active request and dependent summary");
+  Gate reuse=gate("summary","reuse",true);LabRecord next=record("reuse",true,true);LabJobs.summarize(context,next,false);done(next);result(next,false);check(!reuse.interrupted,"reused worker is not interrupted by a finished task");
+
+  Gate ha=gate("translation","handoffA",false),hb=gate("translation","handoffB",false);gate("summary","handoffA",true);gate("summary","handoffB",true);
+  LabRecord handoffA=record("handoffA",true,false),handoffB=record("handoffB",true,false);LabJobs.generate(context,handoffA);await(ha.entered,"first handoff starts");LabJobs.generate(context,handoffB);await(hb.entered,"second handoff starts");
+  LabJobs.summarize(context,handoffA,false);LabJobs.summarize(context,handoffB,false);List<LabRecord> handoffQueue=new ArrayList<>();
+  for(int i=0;i<4;i++){String id="handoffQ"+i;gate("summary",id,true);LabRecord item=record(id,true,true);handoffQueue.add(item);LabJobs.summarize(context,item,false);}
+  CountDownLatch completing=new CountDownLatch(1),returnWorker=new CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean paused=new java.util.concurrent.atomic.AtomicBoolean();
+  Runnable listener=()->{if(Thread.currentThread()==ha.thread&&LabJobs.kind(handoffA).equals("summary")&&paused.compareAndSet(false,true)){completing.countDown();try{check(returnWorker.await(3,TimeUnit.SECONDS),"release completing worker");}catch(InterruptedException ex){throw new AssertionError(ex);}}};
+  LabJobs.addListener(listener);
+  try{
+   ha.release.countDown();await(completing,"first subtitle worker queues successor before returning");
+   Gate newcomer=gate("summary","handoffNew",true);LabRecord arriving=record("handoffNew",true,true);check(LabJobs.summarize(context,arriving,false),"accept new video while a completed worker returns");
+   hb.release.countDown();long end=System.nanoTime()+3_000_000_000L;while(!LabJobs.kind(handoffB).equals("summary")){check(System.nanoTime()<end,"second subtitle handoff finishes");Thread.sleep(2);}
+   check(LabJobs.busy(handoffB),"reserved successor is never rejected during a simultaneous worker handoff");
+   returnWorker.countDown();done(handoffA);done(handoffB);done(arriving);result(handoffA,false);result(handoffB,false);result(arriving,false);for(LabRecord item:handoffQueue)done(item);
+  }finally{returnWorker.countDown();LabJobs.removeListener(listener);}
+ }
+}'''
+
+
 class LabJobsRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
     def test_shared_subtitle_pipeline_retry_and_response_validation(self):
+        self.run_harness(HARNESS)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_cross_video_concurrency_subtitle_dependencies_and_cancellation(self):
+        self.run_harness(SCHEDULING_HARNESS)
+
+    def run_harness(self, harness):
         json_object = JSON_OBJECT.replace("public JSONObject(){}", '''public Object get(String k){return data.get(k);}public JSONObject optJSONObject(String k){Object v=data.get(k);return v instanceof JSONObject?(JSONObject)v:null;}public JSONObject getJSONObject(String k){return (JSONObject)data.get(k);}public JSONArray getJSONArray(String k){return (JSONArray)data.get(k);}public String optString(String k){return optString(k,"");}public JSONObject(){}''')
         json_object = json_object.replace("public JSONObject(){}", "public Object opt(String k){return data.get(k);}public boolean has(String k){return data.containsKey(k);}public java.util.Iterator<String> keys(){return data.keySet().iterator();}public Object remove(String k){return data.remove(k);}public int length(){return data.size();}public JSONObject(){}")
         json_object = json_object.replace("return Long.valueOf(token);", "if(token.indexOf('.')>=0)return Double.valueOf(token);return Long.valueOf(token);")
@@ -229,7 +338,7 @@ class LabJobsRuntimeTest(unittest.TestCase):
              static JSONArray frames(File f,long duration,LabJobs.Control ctl)throws Exception{frameCalls++;if(switchModel){LabConfig.answerModel="second-model";LabAiConfig.Snapshot changed=LabAiConfig.defaults("second-model");changed.prompts.summary="later prompt";LabConfig.configJson=changed.json().toString();}return new JSONArray().put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,test"));}
              static byte[] read(File f,int max)throws IOException{return java.nio.file.Files.readAllBytes(f.toPath());}
             }""",
-            "mi/tiktokmi/Test.java": HARNESS,
+            "mi/tiktokmi/Test.java": harness,
         }
         for name in ("LabCue", "LabRecord", "LabStore", "LabJobs", "LabOpenAi", "LabSubtitleReading", "LabAiConfig", "LabModels"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()

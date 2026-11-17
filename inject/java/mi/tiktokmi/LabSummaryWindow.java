@@ -3,7 +3,9 @@ package mi.tiktokmi;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.os.Build;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -23,12 +25,12 @@ final class LabSummaryWindow {
     private static final class ReturnState {
         final java.lang.ref.WeakReference<Activity> owner;
         final LabRecord record;
-        final boolean playback,visual;
+        final boolean playback,visual,pinned;
         final String location;
         boolean loading,posted;
         ReturnState(LabSummaryWindow window) {
             owner=new java.lang.ref.WeakReference<>(window.activity);record=window.record.copy();
-            playback=window.playbackBound;visual=window.lastVisual;
+            playback=window.playbackBound;visual=window.lastVisual;pinned=window.pinned;
             location=LabPanels.location(window.activity);
         }
     }
@@ -40,17 +42,29 @@ final class LabSummaryWindow {
     private final Rect bounds=new Rect();
     private LinearLayout card;
     private TextView status,answer;
-    private ImageButton regenerate,retry,cancel,copy;
+    private ImageButton regenerate,retry,cancel,copy,pin;
     private LabRecord record;
-    private boolean closed,loading,reload,lastVisual,readError;
+    private boolean closed,loading,reload,lastVisual,readError,pinned;
     private int left,top,width,height;
     private long revision;
     private String answerTiming="";
     private android.app.AlertDialog confirmation;
 
-    private LabSummaryWindow(Activity a,LabRecord r,boolean playback,boolean visual) {
+    private LabSummaryWindow(Activity a,LabRecord r,boolean playback,boolean visual,boolean keepOpen) {
         activity=a;record=r.copy();scope=r.scope;id=r.id;playbackBound=playback;lastVisual=visual;
-        host=new FrameLayout(a);host.setClipChildren(false);
+        pinned=keepOpen;
+        host=new FrameLayout(a){
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                if(closed)return false;
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&card!=null
+                        &&(event.getX()<card.getLeft()||event.getX()>=card.getRight()
+                        ||event.getY()<card.getTop()||event.getY()>=card.getBottom())){
+                    if(!pinned&&!LabInlineDialog.shown(activity))closeManually();
+                    return false;
+                }
+                return super.dispatchTouchEvent(event);
+            }
+        };host.setClipChildren(false);
         View decor=a.getWindow().getDecorView();
         ((ViewGroup)decor).addView(host,new ViewGroup.LayoutParams(-1,-1));
         host.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->layout());
@@ -61,18 +75,18 @@ final class LabSummaryWindow {
         create();render();host.post(this::layout);LabJobs.addListener(listener);
     }
 
-    static void showForPlayback(Activity a,LabRecord r,boolean visual) { show(a,r,true,visual,true); }
-    static boolean tryShowForPlayback(Activity a,LabRecord r,boolean visual) { return show(a,r,true,visual,true); }
+    static void showForPlayback(Activity a,LabRecord r,boolean visual) { show(a,r,true,visual,true,false); }
+    static boolean tryShowForPlayback(Activity a,LabRecord r,boolean visual) { return show(a,r,true,visual,true,false); }
     static void showForRecord(Activity a,LabRecord r) {
-        show(a,r,false,LabConfig.prefs(a).getBoolean(SCREENSHOTS,false),false);
+        show(a,r,false,LabConfig.prefs(a).getBoolean(SCREENSHOTS,false),false,false);
     }
-    private static boolean show(Activity a,LabRecord r,boolean playback,boolean visual,boolean generate) {
+    private static boolean show(Activity a,LabRecord r,boolean playback,boolean visual,boolean generate,boolean pinned) {
         if(a==null||r==null||a.isFinishing()||a.isDestroyed()||Watch.here()!=a||!r.scope.equals(LabPlayback.scope()))return false;
         if(playback&&(!LabPlayback.visible(a)||!r.id.equals(LabPlayback.id())))return false;
         if(!(a.getWindow().getDecorView() instanceof ViewGroup))return false;
-        returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual);current=opened;LabPanels.changed(a);
+        returning=null;dismiss(null);LabSummaryWindow opened=new LabSummaryWindow(a,r,playback,visual,pinned);current=opened;LabPanels.changed(a);
         // A saved result from either mode is immediately readable without API setup.
-        if(generate&&!hasSummary(r)&&!LabJobs.busy(r))opened.start(visual,false);
+        if(generate&&!hasSummary(r)&&LabJobs.canSummarize(r))opened.start(visual,false);
         opened.load();
         return true;
     }
@@ -116,7 +130,7 @@ final class LabSummaryWindow {
                 if(restored==null||restored.isFinishing()||restored.isDestroyed()||!result.scope.equals(LabPlayback.scope())
                         ||(saved.playback&&!result.id.equals(LabPlayback.id()))){returning=null;return;}
                 if(Watch.here()!=restored||!saved.location.equals(LabPanels.location(restored))||(saved.playback&&!LabPlayback.visible(restored)))return;
-                show(restored,result,saved.playback,saved.visual,false);
+                show(restored,result,saved.playback,saved.visual,false,saved.pinned);
             });
         }))saved.loading=false;
     }
@@ -137,12 +151,16 @@ final class LabSummaryWindow {
         card=LabUi.column(activity);card.setBackground(LabUi.background(activity,LabUi.paper(activity),16));
         card.setElevation(dp(12));card.setClipToOutline(true);card.setOnClickListener(v->{});
         LinearLayout header=LabUi.row(activity);
-        TextView title=LabUi.text(activity,"视频总结",15,LabUi.INK);title.setPadding(dp(14),0,0,0);
-        header.addView(title,new LinearLayout.LayoutParams(-2,-1));
-        ImageButton grip=icon("grip","拖动解读窗",()->{});header.addView(grip,new LinearLayout.LayoutParams(0,dp(44),1));
-        grip.setOnTouchListener(gesture(false));title.setOnTouchListener(gesture(false));
+        header.setBaselineAligned(false);header.setMinimumHeight(dp(48));header.setPadding(dp(14),dp(2),dp(2),dp(2));
+        TextView title=LabUi.text(activity,"视频总结",15,LabUi.INK);
+        title.setGravity(Gravity.CENTER_VERTICAL);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setLineSpacing(0,1);
+        title.setPadding(0,dp(4),dp(8),dp(4));header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        View.OnTouchListener drag=gesture(false);header.setOnTouchListener(drag);title.setOnTouchListener(drag);
+        header.setContentDescription("拖动视频总结窗口");
         regenerate=icon("refresh","重新生成解读",this::confirmRegenerate);header.addView(regenerate);
-        header.addView(icon("close","关闭解读窗，后台任务继续",this::closeManually));card.addView(header,new LinearLayout.LayoutParams(-1,dp(48)));
+        pin=icon("pin","固定窗口",()->{if(valid()){pinned=!pinned;renderPin();}});header.addView(pin);renderPin();
+        header.addView(icon("close","关闭解读窗，后台任务继续",this::closeManually));card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         card.addView(LabUi.line(activity));
         ScrollView scroll=new ScrollView(activity);scroll.setFillViewport(true);
         scroll.setPadding(dp(16),dp(12),dp(16),dp(12));
@@ -164,6 +182,14 @@ final class LabSummaryWindow {
     private ImageButton icon(String name,String label,Runnable action) {
         ImageButton b=LabUi.icon(activity,name,label,action);b.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));return b;
     }
+    private void renderPin() {
+        String label=pinned?"取消固定":"固定窗口";
+        pin.setSelected(pinned);pin.setImageDrawable(new LabUi.Glyph(pinned?"pin_filled":"pin"));
+        pin.setBackground(LabUi.touch(activity,pinned?LabUi.surface(activity):0,12));
+        pin.setContentDescription(label);
+        if(Build.VERSION.SDK_INT>=26)pin.setTooltipText(label);
+        if(Build.VERSION.SDK_INT>=30)pin.setStateDescription(pinned?"已固定":"未固定");
+    }
     private void render() {
         String kind=LabJobs.kind(record);
         if(LabJobs.busy(record)&&("visual".equals(kind)||"summary".equals(kind)))lastVisual="visual".equals(kind);
@@ -179,8 +205,9 @@ final class LabSummaryWindow {
         boolean failed=!busy&&(readError||!record.error.isEmpty()||(!job.isEmpty()&&!"已完成".equals(job)));
         String error=!job.isEmpty()&&!"已完成".equals(job)?job:record.error;
         status.setText(busy?job+"  "+LabJobs.progress(record)+"%":readError?"暂时无法读取资料，请重试":failed?error:hasSummary(record)?(selectedVisual?"已保存 · 含画面解读":"已保存 · 字幕解读"):job);
-        regenerate.setEnabled(!busy);regenerate.setAlpha(busy?.35f:1f);
-        String description=hasSummary(record)?"重新生成解读":"生成解读";regenerate.setContentDescription(description);
+        boolean canGenerate=LabJobs.canSummarize(record);
+        regenerate.setEnabled(canGenerate);regenerate.setAlpha(canGenerate?1f:.35f);
+        String description=busy&&canGenerate?"字幕完成后自动总结":hasSummary(record)?"重新生成解读":"生成解读";regenerate.setContentDescription(description);
         if(Build.VERSION.SDK_INT>=26)regenerate.setTooltipText(description);
         cancel.setVisibility(busy?View.VISIBLE:View.GONE);retry.setVisibility(failed?View.VISIBLE:View.GONE);
     }
@@ -215,15 +242,17 @@ final class LabSummaryWindow {
         })){loading=false;readError=true;render();}
     }
     private void start(boolean visual,boolean regenerateSaved) {
-        if(!valid()||LabJobs.busy(record))return;
+        if(!valid()||!LabJobs.canSummarize(record))return;
         final LabRecord selected=record.copy();final long token=revision;
         Lab.confirmAi(activity,selected,()->{
-            if(!valid()||token!=revision||LabJobs.busy(selected))return;
-            lastVisual=visual;LabJobs.summarize(activity,selected,visual,regenerateSaved);render();load();
+            if(!valid()||token!=revision||!LabJobs.canSummarize(selected))return;
+            lastVisual=visual;
+            if(!LabJobs.summarize(activity,selected,visual,regenerateSaved))LabUi.notice(activity,"任务正在处理或队列已满，请稍后重试");
+            render();load();
         });
     }
     private void confirmRegenerate() {
-        if(!valid()||LabJobs.busy(record))return;
+        if(!valid()||!LabJobs.canSummarize(record))return;
         boolean visual=LabConfig.prefs(activity).getBoolean(SCREENSHOTS,false);
         if(!hasSummary(record)){start(visual,false);return;}
         long token=revision;

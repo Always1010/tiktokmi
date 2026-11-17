@@ -65,6 +65,7 @@ public final class LabPage extends Fragment {
     private LabApiSettings apiEditor;
     private LabAiSettings aiEditor;
     private LabLibraryView libraryView;
+    private LabTasks tasksView;
     private LabTranscript transcript;
     private Bundle transcriptState;
     private List<LabRecord> visibleRecords = new ArrayList<>();
@@ -85,6 +86,7 @@ public final class LabPage extends Fragment {
         if (!resumed) return;
         if (!scope.equals(LabPlayback.scope())) { resetAccount(); return; }
         if (browsing()) loadLibrary();
+        else if ("tasks".equals(page) && tasksView != null) tasksView.render();
         else if ("detail".equals(page) || "ai".equals(page)) { paintStatus(); loadRecord(false); }
     };
     @Override public void onCreate(Bundle state) {
@@ -139,7 +141,7 @@ public final class LabPage extends Fragment {
         if (("ai".equals(page) || "detail".equals(page) || "watch".equals(page)) && recordId.isEmpty()) page = "library";
         detailTab = "subtitles"; descriptionExpanded = false; visual = false; autoSummary = "ai".equals(page); waitingForSubtitles=false; savedPosition = 0; startAfterSeek = false;
     }
-    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "menu_tools", "api", "api_edit", "models", "prompts", "subtitles", "storage", "ai", "detail").contains(value) ? value : "library"; }
+    private static String safePage(String value) { return java.util.Arrays.asList("settings", "appearance", "menu_appearance", "menu_tools", "api", "api_edit", "models", "prompts", "subtitles", "storage", "tasks", "ai", "detail").contains(value) ? value : "library"; }
     private static String safeId(String value) { return value == null || value.length() > 512 ? "" : value; }
     @Override public void onResume() {
         activity.getWindow().setSoftInputMode((originalInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
@@ -147,6 +149,7 @@ public final class LabPage extends Fragment {
         super.onResume(); resumed = true; LabJobs.addListener(listener); LabPanels.changed(activity);
         if (!scope.equals(LabPlayback.scope())) { resetAccount(); return; }
         if (browsing()) loadLibrary();
+        else if ("tasks".equals(page) && tasksView != null) tasksView.render();
         else if ("detail".equals(page) || "ai".equals(page)) loadRecord(false);
         if (transcript != null) transcript.start();
     }
@@ -238,6 +241,7 @@ public final class LabPage extends Fragment {
     private String getPackageName() { return activity.getPackageName(); }
     private boolean active(int ticket, String owner) { return ticket == generation && owner.equals(scope) && owner.equals(LabPlayback.scope()) && !isFinishing() && !isDestroyed(); }
     private void build() {
+        tasksView = null;
         if (transcript != null) { transcript.stop(); transcript = null; }
         if (libraryView != null) { libraryAnchor = libraryView.anchorId(); libraryTop = libraryView.anchorTop(); libraryView = null; }
         if (apiEditor != null) apiEditor.dismiss();
@@ -261,6 +265,7 @@ public final class LabPage extends Fragment {
             header.addView(LabUi.icon(activity, "more", "更多资料操作", () -> { if (record != null) more(record); }));
         }
         else if (browsing()) {
+            header.addView(LabUi.icon(activity, "history", "查看后台任务", () -> navigate("tasks", "", false)));
             final boolean grid = LabConfig.prefs(activity).getBoolean("library_grid", false);
             ImageButton mode = LabUi.icon(activity, grid ? "list" : "grid", grid ? "切换为列表" : "切换为封面网格", () -> {
                 boolean next = !LabConfig.prefs(activity).getBoolean("library_grid", false);
@@ -297,6 +302,10 @@ public final class LabPage extends Fragment {
         else if ("subtitles".equals(page)) buildSubtitles();
         else if ("storage".equals(page)) buildStorage();
         else if ("settings".equals(page)) buildSettings();
+        else if ("tasks".equals(page)) {
+            final int ticket = generation; final String owner = scope;
+            tasksView = new LabTasks(activity, body, scope, () -> active(ticket, owner), item -> { if (active(ticket, owner)) navigate("detail", item.id, false); });
+        }
         else if (browsing()) buildLibrary();
         else if ("ai".equals(page)) { buildAi(); loadRecord(true); }
         else { buildDetail(); loadRecord(true); }
@@ -314,6 +323,7 @@ public final class LabPage extends Fragment {
             case "prompts": return "提示词与模板";
             case "subtitles": return "字幕设置";
             case "storage": return "存储管理";
+            case "tasks": return "后台任务";
             case "ai": return "AI 解读与追问";
             case "detail": return "视频资料";
             default: return "我的资料库";
@@ -597,18 +607,28 @@ public final class LabPage extends Fragment {
     private void summarize() {
         if (!owns(record)) return;
         if (!(visual ? record.visualSummary : record.summary).isEmpty()) { paintRecord(); return; }
-        LabRecord selected = record.copy(); boolean selectedVisual = visual; runAi(() -> LabJobs.summarize(activity, selected, selectedVisual));
+        submitSummary(record.copy(), visual, false);
+    }
+    private void submitSummary(LabRecord selected, boolean selectedVisual, boolean regenerate) {
+        if (!LabJobs.canSummarize(selected)) { LabUi.notice(activity, "此视频已在处理或等待总结"); return; }
+        final int ticket = generation; final String owner = scope;
+        Lab.confirmAi(activity, selected, () -> {
+            if (!active(ticket, owner) || !owns(selected)) return;
+            if (!LabJobs.summarize(activity, selected, selectedVisual, regenerate)) LabUi.notice(activity, "任务正在处理或队列已满，请稍后重试");
+            else LabUi.notice(activity, LabJobs.status(selected));
+            paintStatus();
+        });
     }
     private void requestSummary() {
         if (!owns(record)) return;
-        if (LabJobs.busy(record)) { LabUi.notice(activity, "此视频正在处理"); return; }
+        if (!LabJobs.canSummarize(record)) { LabUi.notice(activity, "此视频已在处理或等待总结"); return; }
         if ((visual ? record.visualSummary : record.summary).isEmpty()) { summarize(); return; }
         final LabRecord selected = record.copy(); final boolean selectedVisual = visual;
         showRecordDialog(LabUi.dialog(activity, "重新生成解读？")
             .setMessage("将使用当前模型" + (selectedVisual ? "并附带视频截图" : "，仅依据字幕") + "生成新版，产生 API 用量。成功后替换此模式的旧解读，失败时保留旧结果。")
             .setPositiveButton("重新生成", (d, w) -> {
                 if (!owns(selected) || !selected.id.equals(recordId)) return;
-                runAi(() -> LabJobs.summarize(activity, selected, selectedVisual, true));
+                submitSummary(selected, selectedVisual, true);
             }).setNegativeButton("取消", null));
     }
     private void runAi(Runnable action) {
@@ -657,15 +677,9 @@ public final class LabPage extends Fragment {
                     record = loaded; if ("detail".equals(page) && (!recordBuilt || (playerFile == null) != (file == null))) renderVideo(file);
                     recordBuilt = true; paintRecord();
                     if ("ai".equals(page) && autoSummary && resumed) {
-                        if(LabJobs.busy(record)){
-                            String kind=LabJobs.kind(record);
-                            if("subtitles".equals(kind)||"download".equals(kind))waitingForSubtitles=true;
-                            else autoSummary=false;
-                        }else{
-                            autoSummary=false;
-                            if((!waitingForSubtitles||record.error.isEmpty())&&record.summary.isEmpty()&&record.visualSummary.isEmpty())summarize();
-                            waitingForSubtitles=false;
-                        }
+                        autoSummary=false;
+                        if(record.summary.isEmpty()&&record.visualSummary.isEmpty()&&LabJobs.canSummarize(record))summarize();
+                        waitingForSubtitles=false;
                     }
                 } finally { finishLoad(ticket, owner); }
             });
@@ -689,12 +703,12 @@ public final class LabPage extends Fragment {
             for (int i = 0; i < detailTabs.size(); i++) { TextView tabView = detailTabs.get(i); boolean selected = i == (subtitles ? 0 : summary ? 1 : 2); tabView.setTextColor(selected ? LabUi.ink(activity) : LabUi.muted(activity)); tabView.setBackground(LabUi.touch(activity, selected ? LabUi.surface(activity) : 0, 6)); tabView.setSelected(selected); }
             subtitleHint.setVisibility(subtitles ? View.VISIBLE : View.GONE); subtitlesBody.setVisibility(subtitles ? View.VISIBLE : View.GONE);
             summaryControls.setVisibility(summary ? View.VISIBLE : View.GONE); answerBody.setVisibility(summary ? View.VISIBLE : View.GONE); messagesBody.setVisibility(ask ? View.VISIBLE : View.GONE); detailComposer.setVisibility(ask ? View.VISIBLE : View.GONE);
-            if (summaryControls.getChildAt(0) != null) summaryControls.getChildAt(0).setEnabled(!LabJobs.busy(record));
+            if (summaryControls.getChildAt(0) != null) summaryControls.getChildAt(0).setEnabled(LabJobs.canSummarize(record));
             detailActions.removeAllViews();
             if (subtitles && !record.bilingualComplete()) detailActions.addView(LabUi.button(activity, record.cues.isEmpty() ? "生成双语字幕" : "继续生成字幕", this::generate));
             if (subtitles && record.bilingualComplete() && record.sentenceTranslationPending) detailActions.addView(LabUi.button(activity, "继续按整句翻译", this::retranslate));
             if (summary) detailActions.addView(LabUi.button(activity, (visual ? record.visualSummary : record.summary).isEmpty() ? "生成总结" : "重新生成总结", this::requestSummary));
-            for (int i = 0; i < detailActions.getChildCount(); i++) detailActions.getChildAt(i).setEnabled(!LabJobs.busy(record));
+            for (int i = 0; i < detailActions.getChildCount(); i++) detailActions.getChildAt(i).setEnabled(summary ? LabJobs.canSummarize(record) : !LabJobs.busy(record));
             transcript.bind(record, displayed, subtitles);
             paintSummary(); paintMessages();
         } else if ("ai".equals(page)) {
@@ -957,6 +971,7 @@ public final class LabPage extends Fragment {
         content.addView(LabUi.item(activity, "edit", "编辑菜单", "添加、移除与调整工具顺序", false, () -> navigate("menu_tools", "", false)));
         content.addView(LabUi.line(activity));
         content.addView(LabUi.item(activity, "folder", "我的资料库", "已保存的字幕、总结与离线视频", false, () -> navigate("library", "", false)));
+        content.addView(LabUi.item(activity, "list", "后台任务", LabJobs.activity(scope), false, () -> navigate("tasks", "", false)));
         content.addView(LabUi.item(activity, "storage", "存储管理", "查看占用与清理临时缓存", false, () -> navigate("storage", "", false)));
         final int ticket = generation; final String owner = scope; final Context app = getApplicationContext();
         if (!Lab.enqueue(() -> {
@@ -981,11 +996,11 @@ public final class LabPage extends Fragment {
             }));dialog.show();
         }));
         content.addView(LabUi.item(activity, "captions", "分句方式", LabSubtitleReading.preferred(activity) ? "完整句子" : "原始分段", false,
-            () -> LabSubtitleAppearance.showSettings(activity, () -> { Lab.refresh(activity); build(); })));
+            () -> LabSubtitleAppearance.showSegmentation(activity, () -> { Lab.refresh(activity); build(); })));
         content.addView(toggle("结合上下文整句翻译", prefs.getBoolean("sentence_translation", true), checked -> prefs.edit().putBoolean("sentence_translation", checked).apply()));
         content.addView(label("整句翻译仅影响之后新建或未完成的字幕任务，会保留原始分段，分句不同时可能增加 API 用量。已保存字幕保持原样；可在视频资料的更多操作中重新按整句翻译。"));
         LabSubtitleAppearance appearance = LabSubtitleAppearance.read(prefs);
-        content.addView(LabUi.item(activity, "palette", "字幕显示", LabSubtitleTheme.NAMES[LabSubtitleTheme.index(appearance.theme)] + " · " + appearance.font + " sp · " + appearance.opacity + "%", false,
+        content.addView(LabUi.item(activity, "palette", "字幕显示", appearance.orderName() + " · 原 " + appearance.original.size + " / 中 " + appearance.chinese.size + " sp", false,
             () -> LabSubtitleAppearance.show(activity, () -> { Lab.refresh(activity); build(); })));
         buildTranscription(content);
     }

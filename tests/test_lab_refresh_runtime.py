@@ -18,7 +18,7 @@ class LabRefreshRuntimeTest(unittest.TestCase):
             "private boolean browsing(", "private boolean active(", "private boolean beginLoad(", "private void finishLoad(",
             "private void loadLibrary(", "private void libraryLoadError(", "private void loadRecord(",
             "private void reload(", "private boolean owns(", "private void edit(",
-            "private void generate(", "private void summarize(", "private void requestSummary(", "private void paintSummary(",
+            "private void generate(", "private void submitSummary(", "private void summarize(", "private void requestSummary(", "private void paintSummary(",
         ))
         activity = '''package mi.tiktokmi;import android.content.*;import java.util.*;import java.io.*;
 public class LabActivity extends Context{
@@ -28,7 +28,7 @@ public class LabActivity extends Context{
  List<String> backPages=new ArrayList<>(),backIds=new ArrayList<>();Box cards=new Box();LabLibraryPlayer libraryPlayer;
  boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
  Text summaryHint=new Text();static class Text{String value;void setText(String s){value=s;}}
- Object label(String s){return s;}void paintTags(){}void paintCards(){paints++;}void paintRecord(){paints++;if(page.equals("ai"))paintSummary();}
+ Object label(String s){return s;}void paintStatus(){}void paintTags(){}void paintCards(){paints++;}void paintRecord(){paints++;if(page.equals("ai"))paintSummary();}
  void renderVideo(File f){playerFile=f;}void fail(String s){LabUi.notice(this,s);}
  String generationState(boolean visual){return "";}void retranslate(){}void renderAnswer(String s){answer=s;}void runAi(Runnable action){apiChecks++;action.run();}void showRecordDialog(LabUi.Dialog dialog){LabUi.open=dialog;}
  void build(){generation++;loading=false;reloadPending=false;record=null;if(page.equals("library"))loadLibrary();else loadRecord(true);}
@@ -78,12 +78,12 @@ public class LabActivity extends Context{
  static List<LabRecord> history(Context c,String owner){histories++;return java.util.Collections.singletonList(saved);}
  static List<LabRecord> list(Context c,String owner){if(fail)throw new IllegalStateException();return new ArrayList<>();}
  static LabRecord get(Context c,String owner,String id){return missing?null:saved;}static boolean offline(Context c,LabRecord r){return false;}static File video(Context c,LabRecord r){return null;}}''',
-            "mi/tiktokmi/LabJobs.java": '''package mi.tiktokmi;class LabJobs{static int summaries;static boolean forced,selectedVisual;static boolean busy(LabRecord r){return false;}static String kind(LabRecord r){return "";}
- static void generate(android.content.Context c,LabRecord r){}static void summarize(android.content.Context c,LabRecord r,boolean visual){summarize(c,r,visual,false);}static void summarize(android.content.Context c,LabRecord r,boolean visual,boolean force){summaries++;forced=force;selectedVisual=visual;}}''',
+            "mi/tiktokmi/LabJobs.java": '''package mi.tiktokmi;class LabJobs{static int summaries;static boolean forced,selectedVisual;static boolean canSummarize(LabRecord r){return true;}static String status(LabRecord r){return "";}static boolean busy(LabRecord r){return false;}static String kind(LabRecord r){return "";}
+ static void generate(android.content.Context c,LabRecord r){}static boolean summarize(android.content.Context c,LabRecord r,boolean visual){return summarize(c,r,visual,false);}static boolean summarize(android.content.Context c,LabRecord r,boolean visual,boolean force){summaries++;forced=force;selectedVisual=visual;return true;}}''',
             "mi/tiktokmi/LabPlayback.java": 'package mi.tiktokmi;class LabPlayback{static String owner="one";static String scope(){return owner;}}',
             "mi/tiktokmi/LabUi.java": '''package mi.tiktokmi;class LabUi{static Dialog open;static void notice(android.content.Context c,String s){}static Object button(android.content.Context c,String s,Runnable r){return r;}
  interface Click{void click(Object d,int w);}static Dialog dialog(android.content.Context c,String s){return new Dialog();}static class Dialog{Click positive;Dialog setMessage(String s){return this;}Dialog setPositiveButton(String s,Click c){positive=c;return this;}Dialog setNegativeButton(String s,Click c){return this;}}}''',
-            "mi/tiktokmi/Lab.java": '''package mi.tiktokmi;class Lab{static boolean accept=true;static final java.util.List<Runnable> queue=new java.util.ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;queue.add(r);return true;}static void io(Runnable r){enqueue(r);}static void one(){queue.remove(0).run();}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}}''',
+            "mi/tiktokmi/Lab.java": '''package mi.tiktokmi;class Lab{static void confirmAi(android.content.Context c,LabRecord r,Runnable action){((LabActivity)c).apiChecks++;action.run();}static boolean accept=true;static final java.util.List<Runnable> queue=new java.util.ArrayList<>();static boolean enqueue(Runnable r){if(!accept)return false;queue.add(r);return true;}static void io(Runnable r){enqueue(r);}static void one(){queue.remove(0).run();}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}}''',
         }
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)

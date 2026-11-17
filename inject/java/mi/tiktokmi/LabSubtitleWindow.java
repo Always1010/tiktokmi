@@ -14,12 +14,13 @@ import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.text.StaticLayout;
-import android.text.Layout;
+import android.widget.ScrollView;
 import java.util.ArrayList;
 import android.widget.TextView;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Activity-owned caption controls; playback observations are supplied by the caller. */
 final class LabSubtitleWindow {
@@ -30,6 +31,7 @@ final class LabSubtitleWindow {
     private final Rect bounds = new Rect();
     private FrameLayout card;
     private LinearLayout panel, header, body, pager;
+    private ScrollView readingArea;
     private TextView pageLabel;
     private ImageButton previous, nextPage;
     private final List<ImageButton> buttons = new ArrayList<>();
@@ -39,6 +41,10 @@ final class LabSubtitleWindow {
     private int page, timelinePage = -1;
     private long cueStart, cueEnd;
     private TextView chinese, original, hint, clock, chineseToggle, originalToggle;
+    private TextView measureChinese, measureOriginal;
+    private final Map<String, Integer> measuredHeights = new HashMap<>();
+    private String measurementKey = "", visiblePageKey = "";
+    private int layoutExtra, layoutRepairs;
     private ImageButton playback, resize;
     private Drawable playImage, pauseImage;
     private LabRecord record;
@@ -123,9 +129,15 @@ final class LabSubtitleWindow {
         header.addView(icon("close", "关闭当前视频的字幕窗", () -> { dismissedKey = sourceKey; hide(); dismissed.run(); }));
         panel.addView(header, new LinearLayout.LayoutParams(-1, dp(36)));
         body = LabUi.column(activity); body.setGravity(Gravity.TOP); body.setPadding(dp(16), dp(3), dp(16), dp(25));
-        chinese = LabUi.textExact(activity, "", 20, -1); original = LabUi.textExact(activity, "", 18, -1); original.setPadding(0, dp(9), 0, 0);
+        chinese = LabUi.textExact(activity, "", 18, -1); original = LabUi.textExact(activity, "", 20, -1);
         chinese.setTextIsSelectable(true); original.setTextIsSelectable(true); body.addView(chinese); body.addView(original);
-        panel.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        measureChinese = LabUi.textExact(activity, "", 18, -1); measureOriginal = LabUi.textExact(activity, "", 20, -1);
+        measureChinese.setTextIsSelectable(true); measureOriginal.setTextIsSelectable(true);
+        measureChinese.setPadding(0, 0, 0, 0); measureOriginal.setPadding(0, 0, 0, 0);
+        readingArea = new ScrollView(activity); readingArea.setFillViewport(false);
+        readingArea.addView(body, new ScrollView.LayoutParams(-1, -2));
+        panel.addView(readingArea, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.getViewTreeObserver().addOnPreDrawListener(this::verifyLayout);
         pager = LabUi.row(activity); pager.setGravity(Gravity.CENTER);
         previous = icon("back", "上一屏字幕", () -> manualPage(-1)); nextPage = icon("back", "下一屏字幕", () -> manualPage(1)); nextPage.setRotation(180);
         pageLabel = LabUi.textExact(activity, "", 10, -1); pager.addView(previous); pager.addView(pageLabel); pager.addView(nextPage);
@@ -165,11 +177,18 @@ final class LabSubtitleWindow {
 
     private void style() {
         appearance = LabSubtitleAppearance.read(preferences); int nextMode = mode();
-        String key = nextMode + ":" + appearance.font + ":" + appearance.weight + ":" + appearance.background(LabUi.night(activity)) + ":" + appearance.foreground(LabUi.night(activity)) + ":" + activity.getResources().getConfiguration().fontScale;
+        String key = nextMode + ":" + appearance.textKey() + ":" + appearance.minHeight + ":" + appearance.maxHeight + ":" + appearance.background(LabUi.night(activity)) + ":" + appearance.foreground(LabUi.night(activity)) + ":" + activity.getResources().getConfiguration().fontScale;
         if (styleKey.equals(key)) return; styleKey = key; languageMode = nextMode;
         chinese.setVisibility((languageMode & 1) != 0 ? View.VISIBLE : View.GONE); original.setVisibility((languageMode & 2) != 0 ? View.VISIBLE : View.GONE);
-        LabSubtitleAppearance.type(chinese, appearance.font, appearance.weight); LabSubtitleAppearance.type(original, Math.max(12, appearance.font - 2), appearance.weight);
-        int ink = appearance.foreground(LabUi.night(activity)); chinese.setTextColor(ink); original.setTextColor(LabSubtitleTheme.alpha(ink, 72));
+        appearance.apply(chinese, original, appearance.foreground(LabUi.night(activity)));
+        appearance.apply(measureChinese, measureOriginal, appearance.foreground(LabUi.night(activity)));
+        for (TextView view : new TextView[]{chinese, original, measureChinese, measureOriginal}) {
+            // Keep the first and last glyphs inside the same metrics used for pagination.
+            view.setIncludeFontPadding(true);
+            if (Build.VERSION.SDK_INT >= 28) view.setFallbackLineSpacing(true);
+        }
+        measuredHeights.clear();
+        appearance.arrange(body, chinese, original);
         int background = appearance.background(LabUi.night(activity));
         int controlBackground = background | 0xFF000000, controlInk = LabSubtitleTheme.controlInk(controlBackground);
         card.setBackground(LabUi.background(activity, background, 16));
@@ -217,7 +236,7 @@ final class LabSubtitleWindow {
         }
         if ((languageMode & 1) == 0 && source.isEmpty()) source = translated;
         String nextKey = sourceKey + ":" + index + ":" + translated + ":" + source;
-        if (!nextKey.equals(cueKey)) { cueKey = nextKey; page = 0; timelinePage = -1; pageKey = ""; }
+        if (!nextKey.equals(cueKey)) { cueKey = nextKey; page = 0; timelinePage = -1; pageKey = ""; measuredHeights.clear(); }
         fullChinese = translated; fullOriginal = source; text(hint, state);
     }
 
@@ -225,11 +244,44 @@ final class LabSubtitleWindow {
 
     private int textHeight(TextView view, String value, int available) {
         if (value.isEmpty()) return 0;
-        return StaticLayout.Builder.obtain(value, 0, value.length(), view.getPaint(), Math.max(1, available))
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0, 1.5f).build().getHeight();
+        String key = (view == chinese ? "zh:" : "source:") + available + ":"
+            + view.getLayoutDirection() + ":" + view.getTextDirection() + ":" + value;
+        Integer cached = measuredHeights.get(key);
+        if (cached != null) return cached;
+        // A matching TextView also accounts for system fallback fonts and selectable-text layout.
+        TextView measure = view == chinese ? measureChinese : measureOriginal;
+        measure.setLayoutDirection(view.getLayoutDirection()); measure.setTextDirection(view.getTextDirection());
+        text(measure, value);
+        measure.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, available), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int result = measure.getMeasuredHeight();
+        if (measuredHeights.size() >= 128) measuredHeights.clear();
+        measuredHeights.put(key, result);
+        return result;
     }
 
-    private int pairHeight(String first, String second, int available) { return textHeight(chinese, first, available) + textHeight(original, second, available) + (!first.isEmpty() && !second.isEmpty() ? dp(9) : 0); }
+    private int pairHeight(String first, String second, int available) { return textHeight(chinese, first, available) + textHeight(original, second, available) + (!first.isEmpty() && !second.isEmpty() ? dp(appearance.gap) : 0); }
+
+    private int chromeHeight(boolean paged) {
+        return header.getLayoutParams().height + body.getPaddingTop() + body.getPaddingBottom()
+            + readingArea.getPaddingTop() + readingArea.getPaddingBottom()
+            + (paged ? pager.getLayoutParams().height : 0) + dp(2);
+    }
+
+    private boolean verifyLayout() {
+        if (!isVisible() || card.isLayoutRequested() || readingArea.getHeight() <= 0
+            || card.getWidth() != width || card.getHeight() != height) return true;
+        int overflow = body.getMeasuredHeight() - (readingArea.getHeight()
+            - readingArea.getPaddingTop() - readingArea.getPaddingBottom());
+        if (overflow <= 0 || layoutRepairs >= 2) return true;
+        // Repartition from the actual laid-out content; scrolling remains available if even
+        // one bilingual line cannot fit in the usable screen area.
+        layoutRepairs++;
+        layoutExtra += overflow;
+        layout();
+        card.requestLayout();
+        return false;
+    }
 
     private View.OnTouchListener gesture(boolean resize) {
         return new View.OnTouchListener() {
@@ -278,32 +330,42 @@ final class LabSubtitleWindow {
         int availableWidth = Math.max(1, bounds.width()), availableHeight = Math.max(1, bounds.height());
         width = clamp(width, Math.min(dp(264), availableWidth), availableWidth);
         if (appearance == null) appearance = LabSubtitleAppearance.read(preferences);
-        int maxHeight = Math.min(dp(appearance.maxHeight), availableHeight), textWidth = Math.max(1, width - dp(32));
+        int maxHeight = Math.min(dp(appearance.maxHeight), availableHeight);
+        int textWidth = Math.max(1, width - body.getPaddingLeft() - body.getPaddingRight()
+            - readingArea.getPaddingLeft() - readingArea.getPaddingRight());
+        int singleChrome = chromeHeight(false), pagedChrome = chromeHeight(true);
         int minimumLine = pairHeight((languageMode & 1) == 0 ? "" : "字", (languageMode & 2) == 0 ? "" : "M", textWidth);
-        maxHeight = Math.min(availableHeight, Math.max(maxHeight, minimumLine + dp(98)));
+        maxHeight = Math.min(availableHeight, Math.max(maxHeight, minimumLine + pagedChrome));
         if (loadingGeometry && !preferences.contains("subtitle_top") && !preferences.contains("subtitle_y") && preferences.contains("subtitle_bottom")) {
             int naturalHeight = clamp(pairHeight((languageMode & 1) == 0 ? "" : fullChinese,
-                (languageMode & 2) == 0 ? "" : fullOriginal, textWidth) + dp(66), Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
+                (languageMode & 2) == 0 ? "" : fullOriginal, textWidth) + singleChrome, Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
             top = hostHeight - Math.round(normal("subtitle_bottom", .28f) * hostHeight) - naturalHeight;
         }
         // Reserve readable controls and one bilingual line, independent of the current cue's length.
-        top = clamp(top, bounds.top, bounds.bottom - Math.min(availableHeight, minimumLine + dp(98)));
+        top = clamp(top, bounds.top, bounds.bottom - Math.min(availableHeight, minimumLine + pagedChrome));
         maxHeight = Math.min(maxHeight, bounds.bottom - top);
-        final int capacity = Math.max(1, maxHeight - dp(98));
-        String key = fullChinese.length() + ":" + fullChinese + fullOriginal + ":" + textWidth + ":" + maxHeight + ":" + styleKey;
+        String nextMeasurementKey = cueKey + ":" + textWidth + ":" + maxHeight + ":" + styleKey;
+        if (!nextMeasurementKey.equals(measurementKey)) {
+            measurementKey = nextMeasurementKey; layoutExtra = 0; layoutRepairs = 0;
+        }
+        final int capacity = Math.max(1, maxHeight - pagedChrome - layoutExtra);
+        String key = nextMeasurementKey + ":" + layoutExtra;
         if (!key.equals(pageKey)) {
             String zh = (languageMode & 1) != 0 ? fullChinese : "", en = (languageMode & 2) != 0 ? fullOriginal : "";
-            if (pairHeight(zh, en, textWidth) + dp(66) <= maxHeight) pages = Collections.singletonList(new String[]{zh, en});
+            if (pairHeight(zh, en, textWidth) + singleChrome + layoutExtra <= maxHeight
+                || minimumLine > capacity) pages = Collections.singletonList(new String[]{zh, en});
             else pages = LabSubtitlePages.split(zh, en, (first, second) -> pairHeight(first, second, textWidth) <= capacity);
             pageKey = key; page = clamp(page, 0, pages.size() - 1);
         }
         int currentTimelinePage = pages.size() <= 1 || cueEnd <= cueStart ? 0 : clamp((int)((Math.max(0, position - cueStart) * pages.size()) / (cueEnd - cueStart)), 0, pages.size() - 1);
         if (currentTimelinePage != timelinePage) { page = currentTimelinePage; timelinePage = currentTimelinePage; }
         String[] pair = pages.get(page); text(chinese, pair[0]); text(original, pair[1]);
+        String nextVisiblePageKey = key + ":" + page;
+        if (!nextVisiblePageKey.equals(visiblePageKey)) { visiblePageKey = nextVisiblePageKey; readingArea.scrollTo(0, 0); }
         chinese.setVisibility(pair[0].isEmpty() ? View.GONE : View.VISIBLE); original.setVisibility(pair[1].isEmpty() ? View.GONE : View.VISIBLE);
-        original.setPadding(0, !pair[0].isEmpty() && !pair[1].isEmpty() ? dp(9) : 0, 0, 0);
+        appearance.spacing(chinese, original);
         pager.setVisibility(pages.size() > 1 ? View.VISIBLE : View.GONE); previous.setEnabled(page > 0); nextPage.setEnabled(page + 1 < pages.size()); text(pageLabel, (page + 1) + " / " + pages.size());
-        height = clamp(pairHeight(pair[0], pair[1], textWidth) + dp(pages.size() > 1 ? 98 : 66), Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
+        height = clamp(pairHeight(pair[0], pair[1], textWidth) + chromeHeight(pages.size() > 1) + layoutExtra, Math.min(dp(appearance.minHeight), maxHeight), maxHeight);
         left = clamp(left, bounds.left, bounds.right - width);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) card.getLayoutParams();
         if (params.width != width || params.height != height || params.leftMargin != left || params.topMargin != top) {

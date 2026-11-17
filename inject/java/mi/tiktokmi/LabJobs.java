@@ -20,13 +20,32 @@ final class LabJobs {
         synchronized void finished(){thread=null;}
         synchronized void cancel(){cancelled=true;Thread t=thread;if(t!=null)t.interrupt();HttpsURLConnection c=connection;if(c!=null)DISCONNECT.execute(c::disconnect);}
     }
+    private static final int PARALLEL=2,MAX_JOBS=PARALLEL+6;
     private static final ThreadFactory THREADS=r->{Thread t=new Thread(r,"mi-lab-worker");t.setDaemon(true);return t;};
-    private static final ThreadPoolExecutor WORKERS=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(6),THREADS,new ThreadPoolExecutor.AbortPolicy());
+    // Admission also counts dependencies. A finishing worker can enqueue its
+    // successor before returning its own executor slot.
+    private static final ThreadPoolExecutor WORKERS=new ThreadPoolExecutor(PARALLEL,PARALLEL,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(MAX_JOBS),THREADS,new ThreadPoolExecutor.AbortPolicy());
     private static final ThreadPoolExecutor DISCONNECT=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(8),THREADS,new ThreadPoolExecutor.DiscardPolicy());
     private static final LinkedHashMap<String,Job> JOBS=new LinkedHashMap<>();
     private static final Set<Runnable> LISTENERS=new CopyOnWriteArraySet<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    private static final class Job {
+    private static long nextTicket;
+    enum State { WAITING, DEPENDENT, RUNNING, CANCELLING, SUCCEEDED, FAILED, CANCELLED }
+    static final class Task {
+        final long ticket;
+        final String scope,id,title,kind,status;
+        final State state;
+        final int progress,position;
+        final boolean busy;
+        Task(Job job,int position){
+            ticket=job.ticket;scope=job.snapshot.scope;id=job.snapshot.id;title=job.snapshot.title;
+            kind=job.kind;status=job.status;state=job.state;progress=job.progress;busy=job.busy;this.position=position;
+        }
+        LabRecord record(){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.title=title;return r;}
+    }
+    private static final class Job implements Runnable {
+        final long ticket=++nextTicket;
+        final Context context;
         String credential="",credentialFailure="";
         final String transcriber;
         final LabAiConfig.Snapshot config;
@@ -35,14 +54,19 @@ final class LabJobs {
         final String kind;
         final Control ctl=new Control();
         LabOpenAi ai;
+        Action action;
+        Job next;
+        volatile State state=State.WAITING;
         volatile String status="等待处理";
         volatile int progress;
         volatile boolean busy=true;
         Job(Context c,LabRecord r,String kind){
+            context=c;
             snapshot=r.copy();this.kind=kind;config=LabAiConfig.load(c).copy();transcriber=LabConfig.transcriber(c);
             sentenceTranslation=LabConfig.prefs(c).getBoolean("sentence_translation",true);
             if(!"download".equals(kind))try{credential=LabConfig.key(c);}catch(Exception e){credentialFailure="已保存密钥不可用，请重新保存 API 配置";}
         }
+        @Override public void run(){runJob(this);}
     }
     private interface Action {void run(Context context,Job job)throws Exception;}
     static void addListener(Runnable listener){if(listener!=null)LISTENERS.add(listener);}
@@ -51,14 +75,51 @@ final class LabJobs {
     static synchronized boolean busy(LabRecord record){Job j=JOBS.get(record.key());return j!=null&&j.busy;}
     static synchronized boolean anyBusy(String scope){for(Job j:JOBS.values())if(j.busy&&j.snapshot.scope.equals(scope))return true;return false;}
     static synchronized boolean anyBusy(){for(Job j:JOBS.values())if(j.busy)return true;return false;}
-    static synchronized String status(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.status;}
+    static synchronized String status(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.status+(j.next!=null&&j.next.busy?"；字幕完成后自动总结":"");}
     static synchronized int progress(LabRecord record){Job j=JOBS.get(record.key());return j==null?0:j.progress;}
     static synchronized String kind(LabRecord record){Job j=JOBS.get(record.key());return j==null?"":j.kind;}
-    static void cancel(LabRecord record){Job j;synchronized(LabJobs.class){j=JOBS.get(record.key());if(j==null||!j.busy)return;j.status="正在取消";}j.ctl.cancel();changed();}
+    static synchronized boolean canSummarize(LabRecord record){
+        Job j=JOBS.get(record.key());return j==null||!j.busy||canFollow(j);
+    }
+    private static boolean canFollow(Job job){return job.busy&&!job.ctl.cancelled&&("subtitles".equals(job.kind)||"sentence_translation".equals(job.kind))&&(job.next==null||!job.next.busy);}
+    static synchronized List<Task> tasks(String scope){
+        Map<Runnable,Integer> positions=new IdentityHashMap<>();int position=0;
+        for(Runnable queued:WORKERS.getQueue())positions.put(queued,++position);
+        List<Task> result=new ArrayList<>();
+        for(Job j:JOBS.values())if(j.snapshot.scope.equals(scope)){
+            result.add(new Task(j,positions.containsKey(j)?positions.get(j):0));
+            if(j.next!=null)result.add(new Task(j.next,0));
+        }
+        return result;
+    }
+    static String activity(String scope){
+        int running=0,waiting=0;
+        for(Task t:tasks(scope))if(t.busy){if(t.state==State.RUNNING||t.state==State.CANCELLING)running++;else waiting++;}
+        return "处理中 "+running+" · 等待中 "+waiting;
+    }
+    static void cancel(LabRecord record){
+        synchronized(LabJobs.class){Job j=JOBS.get(record.key());if(j==null)return;cancelJob(j);}
+        changed();
+    }
+    static void cancel(Task task){
+        synchronized(LabJobs.class){
+            Job j=JOBS.get(task.record().key());if(j==null)return;
+            if(j.ticket==task.ticket)cancelJob(j);else if(j.next!=null&&j.next.ticket==task.ticket)cancelJob(j.next);
+        }
+        changed();
+    }
+    private static void cancelJob(Job job){
+        if(job.next!=null)cancelJob(job.next);
+        if(!job.busy)return;
+        job.ctl.cancel();
+        if(job.state==State.WAITING||job.state==State.DEPENDENT){
+            WORKERS.remove(job);finish(job,State.CANCELLED,"已取消；已完成的字幕会保留");
+        }else{job.state=State.CANCELLING;job.status="正在取消";}
+    }
     static void generate(Context context,LabRecord record){start(context,record,"subtitles",(c,j)->{ensureSubtitles(c,j);});}
     static void retranslateSentences(Context context,LabRecord record){start(context,record,"sentence_translation",(c,j)->{translateSentences(c,j,true);});}
-    static void summarize(Context context,LabRecord record,boolean visual){summarize(context,record,visual,false);}
-    static void summarize(Context context,LabRecord record,boolean visual,boolean regenerate){start(context,record,visual?"visual":"summary",(c,j)->analyze(c,j,null,visual,regenerate));}
+    static boolean summarize(Context context,LabRecord record,boolean visual){return summarize(context,record,visual,false);}
+    static boolean summarize(Context context,LabRecord record,boolean visual,boolean regenerate){return start(context,record,visual?"visual":"summary",(c,j)->analyze(c,j,null,visual,regenerate));}
     static void ask(Context context,LabRecord record,String question,boolean visual){
         final String q=question==null?"":question.trim();if(q.isEmpty()||q.length()>4000)return;
         start(context,record,"question",(c,j)->analyze(c,j,q,visual,false));
@@ -68,17 +129,61 @@ final class LabJobs {
         stage(j,"正在保存离线视频",5);File source=media(c,current,j),part=new File(saved.getParentFile(),"video.part");
         try{copy(source,part,j.ctl);j.ctl.check();if(!part.renameTo(saved))throw new Failure("无法保存离线视频，请检查可用空间");}finally{part.delete();}
     });}
-    private static void start(Context context,LabRecord record,String kind,Action action){
-        if(context==null||record==null||record.scope==null||record.scope.isEmpty()||record.id==null||record.id.isEmpty())return;
-        final Context app=context.getApplicationContext();final Job job;
-        synchronized(LabJobs.class){Job old=JOBS.get(record.key());if(old!=null&&old.busy)return;job=new Job(app,record,kind);JOBS.remove(record.key());JOBS.put(record.key(),job);trim();}
-        try{WORKERS.execute(()->{
-            job.ctl.thread=Thread.currentThread();
-            try{job.ctl.check();synchronized(LabJobs.class){if(LabStore.get(app,job.snapshot.scope,job.snapshot.id)==null&&LabStore.remember(app,job.snapshot,job.snapshot.storageRevision)==null)throw new Failure("资料已删除，请回到原视频重新操作");}LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");action.run(app,job);job.ctl.check();job.status="已完成";job.progress=100;}
-            catch(Exception e){String message=job.ctl.cancelled?"已取消；已完成的字幕会保留":e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";job.status=message;try{LabStore.updateIfPresent(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}}
-            finally{saveReport(app,job);job.credential="";job.ai=null;job.ctl.finished();job.busy=false;Thread.interrupted();changed();}
-        });}catch(RejectedExecutionException e){job.status="任务队列已满，请稍后重试";job.credential="";job.busy=false;}
-        changed();
+    private static boolean start(Context context,LabRecord record,String kind,Action action){
+        if(context==null||record==null||record.scope==null||record.scope.isEmpty()||record.id==null||record.id.isEmpty())return false;
+        boolean accepted;
+        synchronized(LabJobs.class){
+            Job old=JOBS.get(record.key());
+            if(old!=null&&old.busy){
+                if(!("summary".equals(kind)||"visual".equals(kind))||!canFollow(old)||activeJobs()>=MAX_JOBS)return false;
+                Job next=new Job(context.getApplicationContext(),record,kind);next.action=action;next.state=State.DEPENDENT;next.status="等待字幕完成后自动总结";old.next=next;accepted=true;
+            }else{
+                Job job=new Job(context.getApplicationContext(),record,kind);job.action=action;
+                boolean full=activeJobs()>=MAX_JOBS;
+                JOBS.remove(record.key());JOBS.put(record.key(),job);trim();
+                if(full){finish(job,State.FAILED,"任务队列已满，请稍后重试");accepted=false;}else accepted=submit(job);
+            }
+        }
+        changed();return accepted;
+    }
+    private static int activeJobs(){int count=0;for(Job j:JOBS.values()){if(j.busy)count++;if(j.next!=null&&j.next.busy)count++;}return count;}
+    private static boolean submit(Job job){
+        job.state=State.WAITING;job.status="等待处理";
+        try{WORKERS.execute(job);return true;}
+        catch(RejectedExecutionException e){finish(job,State.FAILED,"任务队列已满，请稍后重试");return false;}
+    }
+    private static void finish(Job job,State state,String status){
+        job.ctl.finished();job.credential="";job.credentialFailure="";job.ai=null;job.state=state;job.status=status;job.busy=false;
+        if(state==State.SUCCEEDED)job.progress=100;
+    }
+    private static void runJob(Job job){
+        synchronized(LabJobs.class){
+            if(!job.busy||job.state!=State.WAITING)return;
+            synchronized(job.ctl){job.ctl.thread=Thread.currentThread();}
+            job.state=State.RUNNING;job.status="正在准备任务";
+        }
+        changed();Context app=job.context;boolean success=false;String failure="";
+        try{
+            job.ctl.check();
+            synchronized(LabJobs.class){if(LabStore.get(app,job.snapshot.scope,job.snapshot.id)==null&&LabStore.remember(app,job.snapshot,job.snapshot.storageRevision)==null)throw new Failure("资料已删除，请回到原视频重新操作");}
+            LabStore.remember(app,job.snapshot);LabStore.update(app,job.snapshot.scope,job.snapshot.id,r->r.error="");
+            job.action.run(app,job);job.ctl.check();success=true;
+        }catch(Exception e){failure=e instanceof Failure?e.getMessage():"处理失败，请检查网络、模型和可用空间后重试；已完成字幕会保留";}
+        finally{
+            saveReport(app,job);
+            synchronized(LabJobs.class){
+                boolean cancelled=job.ctl.cancelled;
+                String message=cancelled?"已取消；已完成的字幕会保留":success?"已完成":failure;
+                if(!success||cancelled)try{LabStore.updateIfPresent(app,job.snapshot.scope,job.snapshot.id,r->r.error=message);}catch(Exception ignored){}
+                finish(job,cancelled?State.CANCELLED:success?State.SUCCEEDED:State.FAILED,message);
+                Thread.interrupted();
+                if(job.next!=null&&job.next.busy){
+                    if(success&&!cancelled){JOBS.put(job.snapshot.key(),job.next);submit(job.next);}
+                    else finish(job.next,cancelled?State.CANCELLED:State.FAILED,cancelled?"字幕任务已取消，总结未启动":"字幕处理失败，总结未启动；请先重试字幕");
+                }
+            }
+            changed();
+        }
     }
     private static void trim(){Iterator<Job> iterator=JOBS.values().iterator();while(JOBS.size()>32&&iterator.hasNext()){if(!iterator.next().busy)iterator.remove();}}
     private static void stage(Job job,String status,int progress)throws Failure{job.ctl.check();job.status=status;job.progress=progress;changed();}

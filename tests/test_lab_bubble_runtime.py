@@ -29,13 +29,13 @@ public class ValueAnimator{public static final int INFINITE=-1;public static Val
  public void tick(float v){value=v;if(listener!=null)listener.update(this);}}
 ''',
     "android/graphics/Paint.java": '''package android.graphics;
-public class Paint{public static int ANTI_ALIAS_FLAG=1;public int color,alpha;public Paint(int flags){}public enum Style{FILL,STROKE}public enum Join{ROUND}public enum Cap{ROUND}
+public class Paint{public static int ANTI_ALIAS_FLAG=1;public int color,alpha;public Paint(int flags){}public enum Align{CENTER}public void setTextAlign(Align a){}public void setTextSize(float n){}public float ascent(){return -7;}public float descent(){return 2;}public enum Style{FILL,STROKE}public enum Join{ROUND}public enum Cap{ROUND}
  public void setColor(int c){color=c;alpha=(c>>>24);}public void setAlpha(int a){alpha=a;}public void setStyle(Style v){}public void setStrokeWidth(float w){}public void setStrokeJoin(Join j){}public void setStrokeCap(Cap c){}}
 ''',
     "android/graphics/Path.java": "package android.graphics;public class Path{public void reset(){}public void moveTo(float x,float y){}public void lineTo(float x,float y){}public void close(){}}",
     "android/graphics/RectF.java": "package android.graphics;public class RectF{public RectF(float l,float t,float r,float b){}}",
     "android/graphics/Canvas.java": '''package android.graphics;
-public class Canvas{public int ballColor,ballAlpha,ringAlpha,starColor;public float angle,radius;public int arcs;
+public class Canvas{public String text="";public void drawText(String value,float x,float y,Paint p){text=value;}public int ballColor,ballAlpha,ringAlpha,starColor;public float angle,radius;public int arcs;
  public void drawCircle(float x,float y,float r,Paint p){ballColor=p.color;ballAlpha=p.alpha;radius=r;}
  public void drawArc(RectF b,float start,float sweep,boolean center,Paint p){angle=start;ringAlpha=p.alpha;arcs++;}
  public void drawPath(Path path,Paint p){starColor=p.color;}public void drawLine(float a,float b,float c,float d,Paint p){}
@@ -60,7 +60,7 @@ public class BubbleTest{
  b.window=View.GONE;b.onWindowVisibilityChanged(View.GONE);check(ValueAnimator.active==0,"background window stops animation");
  b.window=View.VISIBLE;b.onWindowVisibilityChanged(View.VISIBLE);check(ValueAnimator.active==1,"foreground work resumes");
  old=ValueAnimator.last;b.onDetachedFromWindow();check(ValueAnimator.active==0&&old.listeners==0,"activity detach releases animator and listener");
- b.stop();b.onAttachedToWindow();check(ValueAnimator.active==0,"disposed overlay never restarts animation");
+ b.tasks(3);canvas=new Canvas();b.onDraw(canvas);check(canvas.text.equals("3"),"badge displays total running and waiting work");b.tasks(0);canvas=new Canvas();b.onDraw(canvas);check(canvas.text.isEmpty(),"completed work removes the badge");b.stop();b.onAttachedToWindow();check(ValueAnimator.active==0,"disposed overlay never restarts animation");
  }}''',
 }
 

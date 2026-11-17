@@ -92,7 +92,7 @@ public class View{
   onLayout();if(ol!=l||ot!=t||ow!=width||oh!=height)for(OnLayoutChangeListener listener:layouts)listener.onLayoutChange(this,l,t,r,b,ol,ot,ol+ow,ot+oh);}
  protected void onLayout(){}public void globalLayout(){observer.dispatch();}
  public void setImportantForAccessibility(int value){}public void setBackground(Object value){}
- public void setElevation(float value){}public void setContentDescription(CharSequence value){}
+ public void setElevation(float value){}public void setContentDescription(CharSequence value){}public void setTooltipText(CharSequence value){}
  public void setForceDarkAllowed(boolean value){}public void setPadding(int a,int b,int c,int d){}
  public void measure(int w,int h){}public int getMeasuredHeight(){return height;}
  public static class MeasureSpec{public static final int EXACTLY=1,UNSPECIFIED=0;public static int makeMeasureSpec(int size,int mode){return size;}}
@@ -194,9 +194,9 @@ class LabPlayback{static boolean showing;static boolean visible(android.app.Acti
 """,
     "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{boolean visible;final Runnable close;LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){this.close=close;}void hide(){visible=false;}void restore(){}boolean isVisible(){return visible;}void render(LabRecord r,long p,long d,boolean playing){visible=true;}}",
     "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{static boolean captions;String scope=LabPlayback.owner,id=LabPlayback.id(),summary="",visualSummary="";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return captions;}boolean bilingualComplete(){return captions;}}',
-    "mi/tiktokmi/LabJobs.java": 'package mi.tiktokmi;class LabJobs{static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean anyBusy(String scope){return false;}static boolean working;static int downloads,generations;static boolean busy(LabRecord r){return working;}static String kind(LabRecord r){return generations>0?"subtitles":"download";}static String status(LabRecord r){return working?"等待处理":"任务队列已满，请稍后重试";}static void download(android.app.Activity a,LabRecord r){downloads++;working=true;}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){generations++;working=true;}}',
+    "mi/tiktokmi/LabJobs.java": 'package mi.tiktokmi;class LabJobs{static class Task{boolean busy;}static java.util.List<Task> tasks(String scope){return java.util.Collections.emptyList();}static String activity(String scope){return "处理中 0 · 等待中 0";}static boolean canSummarize(LabRecord r){return !working||generations>0;}static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean anyBusy(String scope){return false;}static boolean working;static int downloads,generations;static boolean busy(LabRecord r){return working;}static String kind(LabRecord r){return generations>0?"subtitles":"download";}static String status(LabRecord r){return working?"等待处理":"任务队列已满，请稍后重试";}static void download(android.app.Activity a,LabRecord r){downloads++;working=true;}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){generations++;working=true;}}',
     "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static long coverRevision(){return 0;}static boolean saved;static boolean offline(android.content.Context c,LabRecord r){return saved;}static int reads,updates;static boolean favorite,failWrite;static LabRecord get(android.content.Context c,String scope,String id){reads++;LabRecord r=new LabRecord();r.favorite=favorite;return r;}static LabRecord remember(android.content.Context c,LabRecord r,long revision){return r;}static LabRecord updateIfPresent(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){if(failWrite)throw new RuntimeException();updates++;LabRecord record=new LabRecord();record.favorite=favorite;action.accept(record);favorite=record.favorite;return record;}}",
-    "mi/tiktokmi/LabBubbleView.java": "package mi.tiktokmi;class LabBubbleView extends android.widget.ImageButton{LabBubbleView(android.content.Context c,Runnable action){super(c);setOnClickListener(v->action.run());}void appearance(int size,int opacity){}void working(boolean working){}void stop(){}}",
+    "mi/tiktokmi/LabBubbleView.java": "package mi.tiktokmi;class LabBubbleView extends android.widget.ImageButton{LabBubbleView(android.content.Context c,Runnable action){super(c);setOnClickListener(v->action.run());}void appearance(int size,int opacity){}void tasks(int count){}void working(boolean working){}void stop(){}}",
     "mi/tiktokmi/LabBubbleAppearance.java": "package mi.tiktokmi;class LabBubbleAppearance{static int size(android.content.Context c){return 36;}static int opacity(android.content.Context c){return 75;}static int touchSize(android.content.Context c){return 48;}}",
     "mi/tiktokmi/LabSummaryWindow.java": 'package mi.tiktokmi;class LabSummaryWindow{static final String SCREENSHOTS="summary_include_screenshots";static void dismiss(android.app.Activity a){}static void accountChanged(){}static void playbackChanged(){}static boolean canOpen=true;static boolean tryShowForPlayback(android.app.Activity a,LabRecord r,boolean visual){return canOpen;}}',
     "mi/tiktokmi/LabMenuAppearance.java": "package mi.tiktokmi;class LabMenuAppearance{int inkColor(){return LabUi.INK;}int cornerRadiusDp=24,blurStrength;float scale(){return 1;}int blurRadiusDp(){return 0;}int effectiveDimPercent(boolean blur){return 0;}static LabMenuAppearance read(android.content.Context c){return new LabMenuAppearance();}}",
@@ -291,13 +291,14 @@ public class Test{
    java.lang.reflect.Method toggle=LabOverlay.class.getDeclaredMethod("toggleMenu");toggle.setAccessible(true);
    LabMenuItems.save(activity,java.util.Arrays.asList(LabMenuItems.Tool.API,LabMenuItems.Tool.LIBRARY,LabMenuItems.Tool.SUMMARY));
    toggle.invoke(overlay);
-   check(java.util.Arrays.equals(LabMenuView.shown,new String[]{"API 管理","我的资料库","AI 总结","编辑菜单"}),"configured menu order is rendered with a permanent edit entry");
+   check(java.util.Arrays.equals(LabMenuView.shown,new String[]{"API 管理","我的资料库","AI 总结","任务 · 处理中 0 · 等待中 0","编辑菜单"}),"configured menu order retains task and edit entries");
    check(LabMenuView.tint.length==LabMenuView.shown.length,"dynamic colors match the reordered tools");
    LabMenuView.taps[1].run();check(Lab.opened.equals("library"),"single library tool opens the unified library");
    toggle.invoke(overlay);LabMenuView.taps[0].run();check(Lab.opened.equals("api"),"reordered API tool retains its action");
    LabMenuItems.save(activity,new java.util.ArrayList<>());toggle.invoke(overlay);
-   check(LabMenuView.shown.length==1&&LabMenuView.shown[0].equals("编辑菜单"),"empty tool list still offers editing");
-   LabMenuView.taps[0].run();check(Lab.opened.equals("menu_tools"),"empty menu can be edited");
+   check(LabMenuView.shown.length==2&&LabMenuView.shown[0].startsWith("任务 · ")&&LabMenuView.shown[1].equals("编辑菜单"),"empty tool list still offers tasks and editing");
+   LabMenuView.taps[0].run();check(Lab.opened.equals("tasks"),"task list remains reachable with an empty custom menu");
+   toggle.invoke(overlay);LabMenuView.taps[1].run();check(Lab.opened.equals("menu_tools"),"empty menu can be edited");
   }else if(scenario.equals("panels")){
    LabRecord.captions=true;create(false,false,false);Object overlay=field(LabOverlay.class,"current");
    LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");

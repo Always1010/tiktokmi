@@ -42,6 +42,8 @@ final class LabTranscript {
     private final List<TextView> times = new ArrayList<>(), markers = new ArrayList<>(), chinese = new ArrayList<>(), original = new ArrayList<>();
     private List<LabCue> cues = new ArrayList<>();
     private LabRecord record;
+    private LabSubtitleAppearance appearance;
+    private String appearanceKey = "";
     private boolean running, subtitles = true, following = true, detached, scrubbing, pendingAlign, aligned;
     private boolean matched, wasMatched, showingPause;
     private int language = 3, current = -1, restoreY = -1;
@@ -58,6 +60,7 @@ final class LabTranscript {
 
     LabTranscript(Activity activity, LinearLayout parent, String scope, Active alive, Seek playOther, Runnable close) {
         this.activity = activity; this.scope = scope; this.alive = alive; this.playOther = playOther; this.close = close;
+        appearance = LabSubtitleAppearance.read(LabConfig.prefs(activity));
         try { language = LabConfig.prefs(activity).getInt("transcript_mode", 3); } catch (ClassCastException ignored) { }
         if (language < 1 || language > 3) language = 3;
         FrameLayout viewport = new FrameLayout(activity);
@@ -120,22 +123,24 @@ final class LabTranscript {
         if (!sameCues(displayed)) {
             cues = new ArrayList<>(); for (LabCue cue : displayed) cues.add(cue.copy());
             rows.removeAllViews(); items.clear(); times.clear(); markers.clear(); chinese.clear(); original.clear(); current = -1;
+            appearanceKey = "";
             if (cues.isEmpty()) rows.addView(LabUi.text(activity, "生成后，双语字幕会保存在这里。", 14, LabUi.MUTED));
             for (LabCue cue : cues) {
                 LinearLayout item = LabUi.column(activity); item.setPadding(dp(10), dp(12), dp(10), dp(14));
                 item.setBackground(LabUi.touch(activity, 0, 10));
-                LinearLayout heading = LabUi.row(activity);
+                LinearLayout heading = LabUi.row(activity); heading.setPadding(0, 0, 0, dp(7));
                 TextView time = LabUi.text(activity, LabUi.time(cue.startMs) + " – " + LabUi.time(cue.endMs), 11, LabUi.MUTED);
                 heading.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
                 TextView marker = LabUi.text(activity, "当前句", 10, LabUi.INK); marker.setVisibility(View.INVISIBLE); heading.addView(marker); item.addView(heading);
-                TextView zh = LabUi.text(activity, cue.translation, 14, LabUi.INK), en = LabUi.text(activity, cue.text, 13, LabUi.MUTED);
-                zh.setPadding(0, dp(7), 0, 0); en.setPadding(0, dp(7), 0, 0); item.addView(zh); item.addView(en);
+                TextView zh = LabUi.text(activity, cue.translation, 18, LabUi.INK), en = LabUi.text(activity, cue.text, 20, LabUi.INK);
+                item.addView(zh); item.addView(en);
                 item.setFocusable(true); item.setOnClickListener(v -> seek(cue.startMs));
                 rows.addView(item); rows.addView(LabUi.line(activity));
                 items.add(item); times.add(time); markers.add(marker); chinese.add(zh); original.add(en);
             }
             updateLanguages(); queueAlignment();
         }
+        refreshTypography();
         controls.setVisibility(subtitles ? View.VISIBLE : View.GONE);
         update(); if (returning) queueAlignment();
     }
@@ -172,10 +177,24 @@ final class LabTranscript {
         if (!alive.get() || !scope.equals(LabPlayback.scope())) { stop(); return; }
         if (record != null) {
             if (LabSubtitleReading.preferred(activity) != sentenceMode) bind(record, LabSubtitleReading.display(activity, record), subtitles);
+            refreshTypography();
         }
         update(); Lab.MAIN.postDelayed(pulse, 250);
     }
     private boolean sentenceMode;
+    private void refreshTypography() {
+        LabSubtitleAppearance next = LabSubtitleAppearance.read(LabConfig.prefs(activity));
+        String key = next.textKey() + ":" + LabUi.ink(activity) + ":" + activity.getResources().getConfiguration().fontScale;
+        if (appearanceKey.equals(key)) return;
+        appearanceKey = key; appearance = next;
+        if ((!following || detached) && restoreY < 0) restoreY = scroll.getScrollY();
+        for (int i = 0; i < items.size(); i++) {
+            appearance.apply(chinese.get(i), original.get(i), LabUi.ink(activity));
+            appearance.arrange(items.get(i), chinese.get(i), original.get(i));
+            appearance.spacing(chinese.get(i), original.get(i));
+        }
+        queueAlignment();
+    }
     private void update() {
         matched = matches();
         long position = matched ? LabPlayback.position() : 0, duration = matched ? LabPlayback.duration() : 0;
@@ -220,6 +239,7 @@ final class LabTranscript {
             // Missing translations never hide the only available text.
             chinese.get(i).setVisibility((language & 1) != 0 && !cues.get(i).translation.isEmpty() ? View.VISIBLE : View.GONE);
             original.get(i).setVisibility((language & 2) != 0 || cues.get(i).translation.isEmpty() ? View.VISIBLE : View.GONE);
+            appearance.spacing(chinese.get(i), original.get(i));
         }
     }
     private void detach() {

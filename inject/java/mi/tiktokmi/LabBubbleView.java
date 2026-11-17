@@ -16,6 +16,7 @@ final class LabBubbleView extends ImageButton {
     private final Path sparkle = new Path();
     private int diameter = 36, opacity = 75;
     private boolean working, attached;
+    private int taskCount;
     private float angle;
     private ValueAnimator animator;
 
@@ -30,6 +31,7 @@ final class LabBubbleView extends ImageButton {
 
     void appearance(int size, int alpha) { diameter=size; opacity=alpha; invalidate(); }
     void working(boolean value) { working=value; animateIfNeeded(); }
+    void tasks(int count) { if(taskCount!=count){taskCount=count;invalidate();} }
     void stop() { working=false; stopAnimator(); }
 
     private void animateIfNeeded() {
@@ -67,6 +69,12 @@ final class LabBubbleView extends ImageButton {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(LabUi.dp(getContext(),2));
             paint.setColor(0xFFE3A6B3); paint.setAlpha(255);
             canvas.drawArc(new RectF(cx-ring,cy-ring,cx+ring,cy+ring),angle,265,false,paint);
+        }
+        if(taskCount>0){
+            float x=cx+r*.65f,y=cy-r*.65f,badge=LabUi.dp(getContext(),7);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xFF232326);paint.setAlpha(255);canvas.drawCircle(x,y,badge,paint);
+            paint.setColor(0xFFFFFFFF);paint.setTextSize(LabUi.dp(getContext(),9));paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(Integer.toString(taskCount),x,y-(paint.ascent()+paint.descent())/2,paint);
         }
     }
 }

@@ -24,7 +24,7 @@ SUMMARY_DOUBLES["android/view/View.java"] = SUMMARY_DOUBLES["android/view/View.j
     'public ViewGroup parent;', 'public boolean enabled=true;public ViewGroup parent;').replace(
     'public void setElevation(float value){}', '''public void setElevation(float value){}
  public void setLayoutParams(ViewGroup.LayoutParams p){params=p;}public ViewGroup.LayoutParams getLayoutParams(){return params;}
- public void setEnabled(boolean b){enabled=b;}public void setAlpha(float a){}public void setTooltipText(CharSequence text){}
+ public void setEnabled(boolean b){enabled=b;}public void setAlpha(float a){}
  public interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
  public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){}''')
 SUMMARY_DOUBLES["android/view/ViewGroup.java"] = SUMMARY_DOUBLES["android/view/ViewGroup.java"].replace(
@@ -82,11 +82,11 @@ class Lab{static final Main MAIN=new Main();static class Main{void post(Runnable
  static void confirmAi(android.app.Activity a,LabRecord r,Runnable action){if(delayed)consent=action;else action.run();}}
 '''
 SUMMARY_DOUBLES["mi/tiktokmi/LabJobs.java"] = '''package mi.tiktokmi;
-class LabJobs{static java.util.Set<Runnable> listeners=new java.util.HashSet<>();static boolean running,reject,visual,regenerate;static int starts,cancels;static String state="",type="";
+class LabJobs{static java.util.Set<Runnable> listeners=new java.util.HashSet<>();static boolean running,reject,visual,regenerate,pending;static int starts,cancels;static String state="",type="";
  static void addListener(Runnable r){listeners.add(r);}static void removeListener(Runnable r){listeners.remove(r);}static boolean busy(LabRecord r){return running;}
- static String status(LabRecord r){return state;}static int progress(LabRecord r){return 20;}static String kind(LabRecord r){return type;}
+ static boolean canSummarize(LabRecord r){return !running||type.equals("subtitles")&&!pending;}static String status(LabRecord r){return state;}static int progress(LabRecord r){return 20;}static String kind(LabRecord r){return type;}
  static void changed(){for(Runnable r:new java.util.ArrayList<>(listeners))r.run();}
- static void summarize(android.content.Context c,LabRecord r,boolean v,boolean fresh){starts++;visual=v;regenerate=fresh;type=v?"visual":"summary";running=!reject;state=reject?"任务队列已满，请稍后重试":"正在生成解读";changed();}
+ static boolean summarize(android.content.Context c,LabRecord r,boolean v,boolean fresh){starts++;visual=v;regenerate=fresh;if(running&&type.equals("subtitles")){pending=true;state="正在翻译；字幕完成后自动总结";}else{type=v?"visual":"summary";running=!reject;state=reject?"任务队列已满，请稍后重试":"正在生成解读";}changed();return !reject;}
  static void cancel(LabRecord r){cancels++;running=false;state="已取消";changed();}}
 '''
 SUMMARY_DOUBLES["mi/tiktokmi/LabStore.java"] = 'package mi.tiktokmi;class LabStore{static LabRecord saved=new LabRecord();static LabRecord get(android.content.Context c,String scope,String id){return saved==null?null:saved.copy();}}'
@@ -96,6 +96,54 @@ SUMMARY_DOUBLES["org/json/JSONArray.java"] = JSON_ARRAY
 SUMMARY_DOUBLES["org/json/JSONObject.java"] = JSON_OBJECT
 for name in ("LabMenuView", "LabOverlay", "LabCaptionState", "LabSubtitleWindow", "LabBubbleView"):
     SUMMARY_DOUBLES.pop("mi/tiktokmi/" + name + ".java", None)
+
+
+def window_sources():
+    sources = dict(SUMMARY_DOUBLES)
+    sources["android/graphics/Typeface.java"] = 'package android.graphics;public class Typeface{public static final int NORMAL=0;public static Typeface create(String name,int style){return new Typeface();}}'
+    sources["android/text/TextUtils.java"] = 'package android.text;public class TextUtils{public enum TruncateAt{END}}'
+    sources["android/view/Gravity.java"] = sources["android/view/Gravity.java"].replace('TOP=48', 'CENTER_VERTICAL=16,TOP=48')
+    sources["android/view/View.java"] = sources["android/view/View.java"].replace(
+        'public boolean enabled=true;', 'public boolean selected,clickable,pressed;public CharSequence description,tooltip,state;public boolean enabled=true;'
+    ).replace('public int getWidth()', '''public int getLeft(){return left;}public int getTop(){return top;}public int getRight(){return left+width;}public int getBottom(){return top+height;}
+ public void setSelected(boolean b){selected=b;}public boolean isSelected(){return selected;}public void setStateDescription(CharSequence s){state=s;}public void setMinimumHeight(int n){}public int getWidth()''').replace(
+        'public void setContentDescription(CharSequence value){}', 'public void setContentDescription(CharSequence value){description=value;}'
+    ).replace('public void setTooltipText(CharSequence value){}', 'public void setTooltipText(CharSequence value){tooltip=value;}').replace(
+        'public boolean dispatchTouchEvent(MotionEvent event){return touch!=null&&touch.onTouch(this,event);}', '''public boolean dispatchTouchEvent(MotionEvent event){
+ if(!enabled)return false;if(touch!=null&&touch.onTouch(this,event))return true;if(!clickable)return false;
+ int a=event.getActionMasked();if(a==MotionEvent.ACTION_DOWN)pressed=true;
+ if(a==MotionEvent.ACTION_CANCEL)pressed=false;
+ if(a==MotionEvent.ACTION_UP){if(pressed&&event.getX()>=0&&event.getX()<width&&event.getY()>=0&&event.getY()<height)performClick();pressed=false;}return true;}'''
+    ).replace('click=listener;', 'click=listener;clickable=listener!=null;').replace('setClickable(boolean value){}', 'setClickable(boolean value){clickable=value;}')
+    sources["android/view/MotionEvent.java"] = sources["android/view/MotionEvent.java"].replace(
+        'final float x,y;', 'final float x,y;float localX,localY;'
+    ).replace('this.x=x;this.y=y;', 'this.x=x;this.y=y;localX=x;localY=y;').replace(
+        'getX(){return x;}public float getY(){return y;}', 'getX(){return localX;}public float getY(){return localY;}'
+    ).replace('public int getActionMasked()', '''public MotionEvent offset(float dx,float dy){MotionEvent e=new MotionEvent(action,x,y);e.time=time;e.localX=localX+dx;e.localY=localY+dy;return e;}public int getActionMasked()''')
+    sources["android/view/ViewGroup.java"] = sources["android/view/ViewGroup.java"].replace(
+        'public ViewGroup(android.content.Context c)', '''private View target;
+ @Override public boolean dispatchTouchEvent(MotionEvent e){
+ int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN)target=null;
+ if(target!=null){View child=target;boolean used=child.dispatchTouchEvent(e.offset(-child.getX(),-child.getY()));if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL)target=null;return used;}
+ if(a==MotionEvent.ACTION_DOWN){java.util.List<View> snapshot=new java.util.ArrayList<>(children);for(int i=snapshot.size()-1;i>=0;i--){View child=snapshot.get(i);
+ if(child.getVisibility()!=VISIBLE||e.getX()<child.getX()||e.getX()>=child.getX()+child.getWidth()||e.getY()<child.getY()||e.getY()>=child.getY()+child.getHeight())continue;
+ if(child.dispatchTouchEvent(e.offset(-child.getX(),-child.getY()))){target=child;return true;}}}
+ return super.dispatchTouchEvent(e);}
+ public ViewGroup(android.content.Context c)''')
+    sources["android/widget/TextView.java"] = sources["android/widget/TextView.java"].replace(
+        'public void setTextSize(float v){}', '''public void setGravity(int n){}public void setSingleLine(boolean b){}public void setEllipsize(android.text.TextUtils.TruncateAt t){}public void setTypeface(android.graphics.Typeface t){}public void setLineSpacing(float e,float m){}public void setTextSize(float v){}
+ @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){if(movement!=null&&text instanceof android.text.Spannable){movement.onTouchEvent(this,(android.text.Spannable)text,e);return true;}return super.dispatchTouchEvent(e);}''')
+    sources["android/widget/LinearLayout.java"] = sources["android/widget/LinearLayout.java"].replace('public LinearLayout(', 'public void setBaselineAligned(boolean b){}public LinearLayout(')
+    sources["android/widget/ImageButton.java"] = sources["android/widget/ImageButton.java"].replace('public ImageButton(', 'public Object drawable;public void setImageDrawable(Object d){drawable=d;}public ImageButton(')
+    sources["android/app/AlertDialog.java"] = sources["android/app/AlertDialog.java"].replace(
+        'public void show(){last=this;}public void dismiss(){}', 'boolean showing;public boolean isShowing(){return showing;}public void show(){last=this;showing=true;}public void dismiss(){showing=false;}'
+    ).replace('action.clicked(this,1);}', 'action.clicked(this,1);dismiss();}')
+    sources["mi/tiktokmi/LabInlineDialog.java"] = 'package mi.tiktokmi;class LabInlineDialog{static boolean shown(android.app.Activity a){return android.app.AlertDialog.last!=null&&android.app.AlertDialog.last.isShowing();}}'
+    sources["mi/tiktokmi/LabUi.java"] = sources["mi/tiktokmi/LabUi.java"].replace(
+        'static int INK=', 'static class Glyph{final String name;Glyph(String n){name=n;}}static int surface(android.content.Context c){return 4;}static Object touch(android.content.Context c,int color,int r){return color;}static int INK='
+    ).replace('b.setOnClickListener(v->action.run());return b;', 'b.setContentDescription(label);b.setOnClickListener(v->action.run());return b;')
+    return sources
+
 
 HARNESS = r'''package mi.tiktokmi;
 import android.app.*;import android.widget.*;import android.view.*;
@@ -110,6 +158,18 @@ public class SummaryTest{
  static LabRecord timed(){LabRecord r=new LabRecord();r.durationMs=10000;r.summary="[00:01] 原样文字\n\n00:05 另一段";r.cues.add(new LabCue(1,1100,2000,"First.","一。"));r.cues.add(new LabCue(2,5700,6900,"Next.","二。"));return r;}
  static void touch(TextView v,int action,float x,long time){touch(v,action,x,0,time);}
  static void touch(TextView v,int action,float x,float y,long time){MotionEvent event=new MotionEvent(action,x,y);event.time=time;v.movement.onTouchEvent(v,(android.text.Spannable)v.getText(),event);}
+ static java.util.List<Integer> backdrop(){java.util.List<Integer> events=new java.util.ArrayList<>();View back=new View(a);back.setOnTouchListener((v,e)->{events.add(e.getActionMasked());return true;});((ViewGroup)a.getWindow().getDecorView()).addView(back,new ViewGroup.LayoutParams(400,800));back.layout(0,0,400,800);return events;}
+ static FrameLayout arrange()throws Exception{
+  View.drainPosts();FrameLayout host=(FrameLayout)field(window(),"host");host.layout(0,0,400,800);View.drainPosts();
+  LinearLayout card=(LinearLayout)field(window(),"card");FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)card.getLayoutParams();card.layout(p.leftMargin,p.topMargin,p.leftMargin+p.width,p.topMargin+p.height);
+  ViewGroup header=(ViewGroup)card.children.get(0);header.layout(0,0,p.width,48);header.children.get(0).layout(14,2,p.width-134,46);
+  for(int i=1;i<header.children.size();i++){int x=p.width-(header.children.size()-i)*44-2;header.children.get(i).layout(x,2,x+44,46);}
+  ViewGroup scroll=(ViewGroup)card.children.get(2);scroll.layout(0,49,p.width,p.height-48);scroll.children.get(0).layout(16,12,p.width-16,p.height-109);
+  ViewGroup footer=(ViewGroup)card.children.get(3);footer.layout(0,p.height-48,p.width,p.height);footer.children.get(footer.children.size()-1).layout(p.width-44,2,p.width,46);return host;
+ }
+ static void dispatch(int action,float x,float y){a.getWindow().getDecorView().dispatchTouchEvent(new MotionEvent(action,x,y));}
+ static void tap(float x,float y){dispatch(MotionEvent.ACTION_DOWN,x,y);dispatch(MotionEvent.ACTION_UP,x,y);}
+ static float[] at(View v){int[] p=new int[2];v.getLocationOnScreen(p);return new float[]{p[0]+v.getWidth()/2f,p[1]+v.getHeight()/2f};}
  public static void main(String[] args)throws Exception{setup();String scenario=args[0];
  if(scenario.equals("cache")){
   for(boolean visual:new boolean[]{false,true}){LabRecord r=new LabRecord();if(visual)r.visualSummary="saved visual";else r.summary="saved words";LabStore.saved=r;
@@ -125,6 +185,13 @@ public class SummaryTest{
   call(window(),"confirmRegenerate");check(LabJobs.starts==1,"regenerate requires confirmation");AlertDialog.last.confirm();
   check(LabJobs.starts==2&&LabJobs.visual&&LabJobs.regenerate,"confirmed regenerate captures current checkbox once");
   call(window(),"closeManually");check(LabJobs.running&&LabJobs.cancels==0&&LabJobs.listeners.isEmpty(),"close keeps active task and releases callbacks");
+ }else if(scenario.equals("subtitleChain")){
+  LabJobs.running=true;LabJobs.type="subtitles";LabJobs.state="正在翻译";
+  LabSummaryWindow.showForPlayback(a,new LabRecord(),false);
+  check(LabJobs.starts==1&&LabJobs.pending&&text("status").getText().toString().contains("字幕完成后自动总结"),"opening summary during subtitles queues an explicit dependency");
+  call(window(),"confirmRegenerate");check(LabJobs.starts==1,"repeated generation cannot duplicate a pending summary");
+  LabPlayback.video="other";LabSummaryWindow.playbackChanged();
+  check(window()==null&&LabJobs.running&&LabJobs.pending&&LabJobs.cancels==0,"switching videos preserves subtitle work and its pending summary");
  }else if(scenario.equals("rejection")){
   LabStore.saved.summary="keep me";LabSummaryWindow.showForPlayback(a,LabStore.saved,false);LabJobs.reject=true;
   call(window(),"confirmRegenerate");AlertDialog.last.confirm();
@@ -161,6 +228,41 @@ public class SummaryTest{
   LabSummaryWindow.restoreAfterReturn(a);check(window()==null,"record summary waits until its library page returns");
   LabPanels.place="library";LabSummaryWindow.restoreAfterReturn(a);check(window()!=null,"returning from inline API editor restores the library summary");
   LabSummaryWindow.rememberForReturn(a);LabSummaryWindow.dismiss(a);LabPanels.place="";LabSummaryWindow.restoreAfterReturn(a);check(window()==null,"leaving the library cannot restore its record summary over an unrelated video");
+ }else if(scenario.equals("outside")){
+  java.util.List<Integer> events=backdrop();LabSummaryWindow.showForPlayback(a,new LabRecord(),false);arrange();LabSummaryWindow.rememberForReturn(a);
+  Lab.delayed=true;LabJobs.changed();dispatch(MotionEvent.ACTION_DOWN,5,5);
+  check(window()==null&&events.equals(java.util.Arrays.asList(MotionEvent.ACTION_DOWN)),"outside down closes and reaches the underlying page in the same dispatch");
+  dispatch(MotionEvent.ACTION_MOVE,5,80);dispatch(MotionEvent.ACTION_UP,5,80);
+  check(events.equals(java.util.Arrays.asList(0,2,1)),"the underlying page keeps the entire outside gesture");
+  check(LabJobs.running&&LabJobs.starts==1&&LabJobs.cancels==0&&LabJobs.listeners.isEmpty(),"outside dismissal leaves submitted work running and releases listeners");
+  while(!Lab.tasks.isEmpty())Lab.tasks.remove().run();LabJobs.changed();LabSummaryWindow.restoreAfterReturn(a);check(window()==null,"stale reads, job updates and pending return cannot reopen a dismissed reader");
+ }else if(scenario.equals("pin")){
+  java.util.List<Integer> events=backdrop();LabStore.saved.summary="saved";LabSummaryWindow.showForPlayback(a,LabStore.saved,false);arrange();
+  check(!button("pin").isSelected(),"new readers start unpinned");float[] position=at(button("pin"));tap(position[0],position[1]);
+  check(button("pin").isSelected()&&button("pin").description.equals("取消固定"),"pin toggles through its own touch target and updates accessibility");
+  Object pinned=window();tap(5,5);check(window()==pinned&&events.equals(java.util.Arrays.asList(0,1)),"a pinned reader leaves outside touches usable");
+  LabJobs.changed();check(button("pin").isSelected(),"task refresh retains the pin");LabSummaryWindow.rememberForReturn(a);LabSummaryWindow.dismiss(a);LabSummaryWindow.restoreAfterReturn(a);arrange();
+  check(button("pin").isSelected()&&LabJobs.starts==0,"same-session return retains the pin without generating again");
+  button("pin").performClick();check(!button("pin").isSelected()&&button("pin").description.equals("固定窗口"),"unpin restores the default outside behavior");tap(5,5);check(window()==null,"outside touch closes after unpinning");
+  LabSummaryWindow.showForPlayback(a,LabStore.saved,false);check(!button("pin").isSelected(),"explicit reopening resets the pin");button("pin").performClick();check(LabSummaryWindow.back(a)&&window()==null,"back closes a pinned reader");
+  LabSummaryWindow.showForPlayback(a,LabStore.saved,false);arrange();button("pin").performClick();ViewGroup header=(ViewGroup)((ViewGroup)field(window(),"card")).children.get(0);position=at(header.children.get(header.children.size()-1));tap(position[0],position[1]);check(window()==null,"close button still closes a pinned reader");
+  LabSummaryWindow.showForPlayback(a,LabStore.saved,false);button("pin").performClick();LabPlayback.video="other";LabSummaryWindow.playbackChanged();check(window()==null,"pin cannot keep another video's reader alive");
+ }else if(scenario.equals("readerGestures")){
+  java.util.List<Integer> events=backdrop();LabStore.saved.summary="saved";LabSummaryWindow.showForPlayback(a,LabStore.saved,false);arrange();Object reader=window();
+  float[] position=at(text("answer"));dispatch(MotionEvent.ACTION_DOWN,position[0],position[1]);dispatch(MotionEvent.ACTION_MOVE,5,5);dispatch(MotionEvent.ACTION_UP,5,5);
+  check(window()==reader&&events.isEmpty(),"a text gesture started inside stays with the reader after leaving its bounds");
+  View card=(View)field(reader,"card");int x=(int)field(reader,"left"),y=(int)field(reader,"top");
+  dispatch(MotionEvent.ACTION_DOWN,x+5,y+3);dispatch(MotionEvent.ACTION_MOVE,x+25,y+33);dispatch(MotionEvent.ACTION_UP,x+25,y+33);
+  check((int)field(reader,"left")==x+20&&(int)field(reader,"top")==y+30,"titlebar padding drags without a grip button");arrange();button("pin").performClick();
+  int beforeX=(int)field(reader,"left"),beforeY=(int)field(reader,"top");position=at(((ViewGroup)((ViewGroup)card).children.get(0)).children.get(0));
+  dispatch(MotionEvent.ACTION_DOWN,position[0],position[1]);dispatch(MotionEvent.ACTION_MOVE,position[0]-10,position[1]+20);dispatch(MotionEvent.ACTION_UP,position[0]-10,position[1]+20);
+  check((int)field(reader,"left")==beforeX-10&&(int)field(reader,"top")==beforeY+20&&button("pin").isSelected(),"pinning keeps title dragging available");arrange();
+  int oldWidth=(int)field(reader,"width"),oldHeight=(int)field(reader,"height");ViewGroup footer=(ViewGroup)((ViewGroup)card).children.get(3);position=at(footer.children.get(footer.children.size()-1));
+  dispatch(MotionEvent.ACTION_DOWN,position[0],position[1]);dispatch(MotionEvent.ACTION_MOVE,position[0]-20,position[1]-30);dispatch(MotionEvent.ACTION_UP,position[0]-20,position[1]-30);
+  check((int)field(reader,"width")==oldWidth-20&&(int)field(reader,"height")==oldHeight-30,"pinning keeps resizing available");arrange();
+  beforeX=(int)field(reader,"left");beforeY=(int)field(reader,"top");position=at(button("regenerate"));tap(position[0],position[1]);
+  check(AlertDialog.last.isShowing()&&(int)field(reader,"left")==beforeX&&(int)field(reader,"top")==beforeY&&LabJobs.starts==0,"a toolbar button opens its confirmation without dragging or generating");
+  button("pin").performClick();tap(5,5);check(window()==reader,"an upper confirmation takes priority over outside dismissal");AlertDialog.last.dismiss();tap(5,5);check(window()==null,"outside dismissal resumes once the confirmation is gone");
  }else if(scenario.equals("timeLinks")){
   LabRecord r=timed();r.durationMs=3670000;r.cues.add(new LabCue(3,3665500,3666000,"Hour.","时。"));
   r.cues.add(new LabCue(4,r.durationMs,r.durationMs+1000,"Past end.","结束。"));r.cues.add(null);r.cues.add(new LabCue(5,-1,2000,"Invalid.",""));
@@ -215,8 +317,59 @@ public class SummaryTest{
 
 class LabSummaryWindowRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
-    def test_cached_summary_requests_and_foreground_lifecycle(self):
+    def test_task_list_updates_keeps_rows_and_scopes_actions(self):
         sources = dict(SUMMARY_DOUBLES)
+        sources["mi/tiktokmi/LabTasks.java"] = (ROOT / "inject/java/mi/tiktokmi/LabTasks.java").read_text()
+        sources["mi/tiktokmi/LabCue.java"] = (ROOT / "inject/java/mi/tiktokmi/LabCue.java").read_text()
+        sources["mi/tiktokmi/Lab.java"] = 'package mi.tiktokmi;class Lab{interface Guard{boolean active();}}'
+        sources["android/widget/TextView.java"] = sources["android/widget/TextView.java"].replace("public void setTextSize", "public void setMaxLines(int n){}public void setTextSize")
+        sources["mi/tiktokmi/LabRecord.java"] = sources["mi/tiktokmi/LabRecord.java"].replace('String scope="account"', 'String title="",scope="account"')
+        sources["mi/tiktokmi/LabJobs.java"] = '''package mi.tiktokmi;import java.util.*;
+class LabJobs{
+ enum State{WAITING,DEPENDENT,RUNNING,CANCELLING,SUCCEEDED,FAILED,CANCELLED}
+ static class Task{long ticket;String scope="account",id,title,kind="summary",status="正在生成解读";State state=State.RUNNING;int progress=20,position;boolean busy=true;
+ Task(long n){ticket=n;id="video"+n;title="Title "+n;}LabRecord record(){LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.title=title;return r;}}
+ static List<Task> values=new ArrayList<>();static long cancelled;static int cancelCalls;
+ static List<Task> tasks(String scope){List<Task> result=new ArrayList<>();for(Task t:values)if(t.scope.equals(scope))result.add(t);return result;}
+ static String activity(String scope){return "counts: "+tasks(scope).size();}
+ static void cancel(Task task){cancelled=task.ticket;cancelCalls++;task.busy=false;task.state=State.CANCELLED;task.status="已取消";}}
+'''
+        sources["mi/tiktokmi/TaskTest.java"] = r'''package mi.tiktokmi;
+import android.view.*;import android.widget.*;
+public class TaskTest{
+ static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
+ static ViewGroup group(ViewGroup parent,int index){return (ViewGroup)parent.children.get(index);}
+ public static void main(String[] args){
+  android.app.Activity activity=new host.VideoActivity();LinearLayout parent=new LinearLayout(activity);final boolean[] active={true};final LabRecord[] opened={null};
+  LabJobs.Task first=new LabJobs.Task(1),second=new LabJobs.Task(2),foreign=new LabJobs.Task(3);second.state=LabJobs.State.WAITING;second.position=1;foreign.scope="other";
+  LabJobs.values.add(first);LabJobs.values.add(second);LabJobs.values.add(foreign);
+  LabTasks tasks=new LabTasks(activity,parent,"account",()->active[0],record->opened[0]=record);
+  ViewGroup content=group(group(parent,0),0);check(content.children.size()==5,"only current-account tasks are rendered");
+  ViewGroup row=group(content,3),queued=group(content,4);first.progress=70;tasks.render();
+  check(group(content,3)==row&&((TextView)row.children.get(1)).getText().toString().contains("70%"),"progress refresh retains row and scroll hierarchy");
+  check(((TextView)queued.children.get(1)).getText().toString().contains("第 1 项"),"waiting task reports its queue position");
+  group(row,0).children.get(1).performClick();check(opened[0]!=null&&opened[0].id.equals(first.id),"result action opens the row's video");
+  group(queued,0).children.get(2).performClick();check(LabJobs.cancelled==2&&LabJobs.cancelCalls==1&&first.busy,"cancel targets the selected task");
+  check(group(queued,0).children.get(2).getVisibility()==View.GONE,"cancelled task no longer offers cancellation");
+  LabPlayback.owner="other";group(row,0).children.get(2).performClick();check(LabJobs.cancelCalls==1,"account switch rejects old task actions");LabPlayback.owner="account";
+  active[0]=false;group(row,0).children.get(2).performClick();check(LabJobs.cancelCalls==1,"navigation invalidates old list actions");
+  active[0]=true;LabJobs.values.clear();tasks.render();check(content.children.size()==3&&content.children.get(2).getVisibility()==View.VISIBLE,"empty view removes old rows and explains the next action");
+ }
+}'''
+        with tempfile.TemporaryDirectory(prefix="tasks-runtime-") as directory:
+            work = pathlib.Path(directory)
+            for name, source in sources.items():
+                path = work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source)
+            compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.TaskTest"], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_cached_summary_requests_and_foreground_lifecycle(self):
+        sources = window_sources()
         for name in ("LabSummaryWindow", "LabSummaryText", "LabSubtitleReading", "LabCue"):
             sources[f"mi/tiktokmi/{name}.java"] = (ROOT / f"inject/java/mi/tiktokmi/{name}.java").read_text()
         sources["mi/tiktokmi/SummaryTest.java"] = HARNESS
@@ -228,7 +381,7 @@ class LabSummaryWindowRuntimeTest(unittest.TestCase):
                 path.write_text(source)
             compiled = subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(work)] + [str(work / name) for name in sources], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("cache", "generation", "rejection", "stale", "accountConfirm", "readRetry", "return", "panelReturn", "timeLinks", "timeTouch", "timeOwner", "recordLinks"):
+            for scenario in ("cache", "generation", "subtitleChain", "rejection", "stale", "accountConfirm", "readRetry", "return", "panelReturn", "outside", "pin", "readerGestures", "timeLinks", "timeTouch", "timeOwner", "recordLinks"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.SummaryTest", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

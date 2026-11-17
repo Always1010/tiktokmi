@@ -199,6 +199,12 @@ final class LabUi {
                 else if (kind.equals("search")) { c.drawCircle(10,10,6,p); c.drawLine(15,15,21,21,p); }
                 else if (kind.equals("more")) { p.setStyle(Paint.Style.FILL); for(int x=5;x<=19;x+=7)c.drawCircle(x,12,1.4f,p); }
                 else if (kind.equals("grip")) { p.setStyle(Paint.Style.FILL); for(int x=9;x<=15;x+=6)for(int y=7;y<=17;y+=5)c.drawCircle(x,y,.9f,p); }
+                else if (kind.equals("pin") || kind.equals("pin_filled")) {
+                    int turn=c.save();c.rotate(35,12,12);
+                    if(kind.equals("pin_filled"))p.setStyle(Paint.Style.FILL);
+                    path(c,new float[]{8,3,16,3,16,5,15,5,15,11,18,14,18,16,6,16,6,14,9,11,9,5,8,5,8,3});
+                    p.setStyle(Paint.Style.STROKE);c.drawLine(12,16,12,22,p);c.restoreToCount(turn);
+                }
                 else if (kind.equals("resize")) { c.drawLine(8,20,20,8,p); c.drawLine(14,20,20,14,p); }
                 else if (kind.equals("refresh")) { c.drawArc(new RectF(4,4,20,20),35,285,false,p);path(c,new float[]{20,3,20,8,15,8}); }
                 else if (kind.equals("copy")) { c.drawRoundRect(new RectF(8,8,21,21),2,2,p);path(c,new float[]{16,8,16,3,3,3,3,16,8,16}); }
