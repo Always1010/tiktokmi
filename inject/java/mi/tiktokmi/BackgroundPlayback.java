@@ -4,15 +4,30 @@ import com.bytedance.keva.Keva;
 import com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl;
 import android.os.Handler;
 import android.os.Looper;
+import java.lang.ref.WeakReference;
 
 /** Opt into TikTok's native background player without changing its saved preference. */
 public final class BackgroundPlayback {
+    private static volatile WeakReference<Object> repeatingFeed;
 
     private BackgroundPlayback() {}
 
     /** Read after TikTok's lazy experiment cache, so toggles never pollute that cache. */
     public static int mode(int original) {
         return Flags.isOn(Flags.KEY_BACKGROUND) ? 2 : original;
+    }
+
+    /** Called when the native single-video session actually takes over the player. */
+    public static boolean repeatOnHandoff(Object session) {
+        boolean repeat = session != null && !Version.LITE && Flags.isOn(Flags.KEY_BACKGROUND);
+        repeatingFeed = repeat ? new WeakReference<>(session) : null;
+        return repeat;
+    }
+
+    /** The native context is unique to a handoff. A later toggle cannot arm an old session. */
+    public static boolean isRepeatingFeed(Object session) {
+        WeakReference<Object> current = repeatingFeed;
+        return session != null && current != null && current.get() == session;
     }
 
     /** Stop an existing native session on disable; enabling never starts a paused video. */

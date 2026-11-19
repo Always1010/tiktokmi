@@ -819,16 +819,23 @@ class Build:
             if dexpatch.interesting(apk.read(name), literals):
                 candidates.append(name)
         if not self.lite:
-            # The stop bridge calls this native API. Check its definition, not
-            # just a reference, before adding a bridge that could fail at runtime.
+            # The stop bridge and the single-video handoff refer to native classes
+            # across dex files. A reference alone does not prove either one exists.
+            media_found = feed_context_found = False
             for name in names:
                 native = apk.read(name)
-                if dexpatch.defines(native, dexpatch.BACKGROUND_MEDIA):
+                if not media_found and dexpatch.defines(native, dexpatch.BACKGROUND_MEDIA):
                     if dexpatch.BACKGROUND_MEDIA_STOP not in dexpatch.defined_methods(native):
                         raise RuntimeError("Native background media teardown has moved")
+                    media_found = True
+                if not feed_context_found and dexpatch.defines(native, dexpatch.BACKGROUND_FEED_CONTEXT):
+                    feed_context_found = True
+                if media_found and feed_context_found:
                     break
-            else:
+            if not media_found:
                 raise RuntimeError("Native background media controller is missing")
+            if not feed_context_found:
+                raise RuntimeError("Native single-video background context is missing")
         self.detail("%d of %d dex files mention it" % (len(candidates), len(names)))
 
         telephony_labels = {label for label, _pattern, _target in dexpatch.rules()}
@@ -844,6 +851,7 @@ class Build:
         feature_hits[dexpatch.BACKGROUND_LABEL]=0
         feature_hits[dexpatch.BACKGROUND_MODE_LABEL]=0
         feature_hits[dexpatch.BACKGROUND_STOP_LABEL]=0
+        feature_hits.update(dict.fromkeys(dexpatch.BACKGROUND_LOOP_LABELS, 0))
         feature_hits["native avatar shape"]=0
         feature_hits["native avatar ring"]=0
         feature_hits[dexpatch.HDR_LABEL]=0
@@ -895,6 +903,8 @@ class Build:
             feature_hits[dexpatch.BACKGROUND_LABEL] += counts.get(dexpatch.BACKGROUND_LABEL,0)
             feature_hits[dexpatch.BACKGROUND_MODE_LABEL] += counts.get(dexpatch.BACKGROUND_MODE_LABEL,0)
             feature_hits[dexpatch.BACKGROUND_STOP_LABEL] += counts.get(dexpatch.BACKGROUND_STOP_LABEL,0)
+            for feature in dexpatch.BACKGROUND_LOOP_LABELS:
+                feature_hits[feature] += counts.get(feature, 0)
             feature_hits[dexpatch.HDR_LABEL] += counts.get(dexpatch.HDR_LABEL,0)
             feature_hits[dexpatch.START_LABEL] += counts.get(dexpatch.START_LABEL,0)
             feature_hits["native laboratory back"] += counts.get("native laboratory back",0)

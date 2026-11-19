@@ -230,8 +230,8 @@ to everybody, and a switch that does nothing is worse than no switch.
 <details>
 <summary><b>Playing audio in the background</b></summary>
 
-**TikTok Mi → Video → Play in the background** keeps a supported feed video's
-audio playing when you lock the screen or switch apps. It is off by default
+**TikTok Mi → Video → Play in the background** keeps the current supported feed
+video's audio looping when you lock the screen or switch apps. It is off by default
 and takes effect immediately. Turning it off ends the current background session
 and restores TikTok's own behavior, including any background playback the account
 already had. Enabling it does not resume a manually paused video.
@@ -242,9 +242,8 @@ experiment cache, so turning it off restores the cached original. It answers the
 opt-in (`long_term_bg_play_enable`) without changing TikTok's saved preference.
 The native eligibility checks, audio focus and playback controls still apply;
 this does not enable background playback of LIVE, photos or paid content.
-The option is not shown in TikTok Lite. The build requires both native opt-in
-reads, the live mode hook and the stop bridge so an unsupported APK fails instead
-of shipping a dead switch.
+The option is not shown in TikTok Lite. The build checks the native opt-in reads
+and the playback hooks so an unsupported APK fails instead of shipping a dead switch.
 </details>
 
 <details>

@@ -93,11 +93,80 @@ class NativeFlagsTests(unittest.TestCase):
    stop=native.read_text()
    self.assertIn('if-eqz v0, :margyt_bg_done',stop)
    self.assertIn('const/4 v1, 0x0\n    invoke-static {v1}, '+dexpatch.BACKGROUND_MEDIA_STOP,stop)
+   self.assertLess(stop.index(dexpatch.BACKGROUND_PAUSE_LOOP),stop.index(dexpatch.BACKGROUND_MEDIA_STOP))
    self.assertLess(stop.index(dexpatch.BACKGROUND_MEDIA_STOP),stop.index(dexpatch.BACKGROUND_MANAGER+'->LIZIZ()V'))
    self.assertEqual({},dexpatch.rewrite_background_switch(folder))
    native.write_text(service);(room/'X/1KNj.smali').write_text(manager.replace('LIZIZ()V','renamed()V'))
    with self.assertRaisesRegex(RuntimeError,'teardown has moved'):
     dexpatch.rewrite_background_switch(folder)
+
+ def test_background_loop_hooks_are_scoped_to_the_native_handoff(self):
+  media='''.class public final LX/0qf1;
+.super Ljava/lang/Object;
+.field public static LIZLLL:LX/0qf8;
+.method public static final LIZJ(LX/0qf8;)V
+    .registers 3
+    const/4 v0, 0x0
+    const/4 v1, 0x0
+    invoke-interface {v0, v1}, LX/0qUa;->setLoop(Z)V
+    return-void
+.end method
+.method public static LIZIZ(Z)V
+    .registers 2
+    const/4 v0, 0x0
+    invoke-interface {v0}, LX/0qUa;->resume()V
+    return-void
+.end method
+'''
+  pause='''.method public final onPlayPause(Ljava/lang/String;)V
+    .registers 4
+    iget-object v0, p0, LX/0qez;->LL:LX/0qf0;
+    const/4 v1, 0x1
+    invoke-virtual {v0, v1}, LX/0qf0;->LIZLLL(I)V
+    return-void
+.end method
+'''
+  end='''.class public final LX/0qez;
+.super Ljava/lang/Object;
+.field public final LL:LX/0qf0;
+.method public final onPlayCompleted(Ljava/lang/String;)V
+    .registers 5
+    sget-object v0, LX/0qf1;->LIZ:LX/0qf1;
+    iget-object v0, p0, LX/0qez;->LL:LX/0qf0;
+    iget-object v1, v0, LX/0qf0;->LIZ:LX/0qUa;
+    const/4 v2, 0x0
+    invoke-interface {v1, v2}, LX/0qUa;->seek(F)V
+    const/4 v1, 0x6
+    invoke-virtual {v0, v1}, LX/0qf0;->LIZLLL(I)V
+    return-void
+.end method
+'''
+  with tempfile.TemporaryDirectory() as folder:
+   room=pathlib.Path(folder)/'X'
+   room.mkdir()
+   controller=room/'0qf1.smali'
+   listener=room/'0qez.smali'
+   collided_controller=media.replace('LIZLLL:LX/0qf8;', 'LIZLLL:Ljava/lang/Object;')
+   collided_listener=end.replace('LL:LX/0qf0;\n.method', 'LL:Ljava/lang/Object;\n.method')+pause
+   controller.write_text(collided_controller)
+   listener.write_text(collided_listener)
+   self.assertEqual({},dexpatch.rewrite_background_loop(folder))
+   self.assertEqual(collided_controller,controller.read_text())
+   self.assertEqual(collided_listener,listener.read_text())
+   controller.write_text(media)
+   listener.write_text(end+pause)
+   self.assertEqual(dict.fromkeys(dexpatch.BACKGROUND_LOOP_LABELS,1),dexpatch.rewrite_background_loop(folder))
+   patched=controller.read_text()
+   self.assertIn('invoke-static {v0, v1, p0}, LX/0qf1;->margytSetBackgroundLoop',patched)
+   self.assertIn('instance-of v0, p2, LX/0HlW;',patched)
+   self.assertIn('invoke-static {v0}, LX/0qf1;->margytResumeAfterBackground',patched)
+   callback=listener.read_text()
+   self.assertIn('if-eqz v0, :margyt_native_completion\n    return-void',callback)
+   self.assertEqual(end[end.index('    sget-object'):]+pause,callback.split('    :margyt_native_completion\n')[1])
+   self.assertEqual({},dexpatch.rewrite_background_loop(folder))
+   self.assertIn(dexpatch.BACKGROUND_REPEAT_START,dexpatch.rewrite_targets())
+   self.assertIn(dexpatch.BACKGROUND_REPEAT_CHECK,dexpatch.rewrite_targets())
+
  @unittest.skipUnless(shutil.which('javac'),'JDK required')
  def test_the_table_of_answers_follows_the_switches(self):
   sources={
@@ -127,12 +196,20 @@ class NativeFlagsTests(unittest.TestCase):
      check(Flags.forcedInt("unrelated")==null&&Flags.forcedBoolean("unrelated")==null,"a flag nobody named is TikTok's");
      check(!Flags.isOn(Flags.KEY_BACKGROUND)&&Flags.forcedInt("background_play_enable")==null,"background playback is opt-in; off preserves the native experiment");
      check(BackgroundPlayback.mode(1)==1&&BackgroundPlayback.mode(0)==0,"off preserves the cached native mode");
+     Object nativeSession=new Object();
+     check(!BackgroundPlayback.repeatOnHandoff(nativeSession),"native opt-in alone does not repeat");
      final int[] reads={0};
      com.bytedance.keva.Keva nativePrefs=new com.bytedance.keva.Keva(){public boolean getBoolean(String key,boolean fallback){reads[0]++;return fallback;}};
      check(!BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",false),"off preserves a native opt-out");
      check(BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",true),"off preserves a native opt-in");
      Flags.set(Flags.KEY_BACKGROUND,true);
      check(Flags.isOn(Flags.KEY_BACKGROUND)&&BackgroundPlayback.mode(1)==2&&BackgroundPlayback.mode(0)==2,"on immediately overrides an already cached native mode");
+     check(!BackgroundPlayback.isRepeatingFeed(nativeSession),"enabling does not arm an already playing native session");
+     String session=new String("same video");
+     check(BackgroundPlayback.repeatOnHandoff(session)&&BackgroundPlayback.isRepeatingFeed(session),"own feed handoff repeats");
+     String nextSession=new String("same video");
+     check(!BackgroundPlayback.isRepeatingFeed(nextSession),"a new session of the same video does not inherit the previous handoff");
+     check(BackgroundPlayback.repeatOnHandoff(nextSession)&&!BackgroundPlayback.isRepeatingFeed(session),"replacing the handoff rejects the old one");
      check(Flags.forcedInt("background_play_enable")==null&&Flags.flag("background_play_enable",1)==1,"the native experiment cache is never overwritten with the mod's mode");
      Flags.forget();check(BackgroundPlayback.mode(0)==2,"the choice survives rebuilding the flag cache");
      check(com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==0,"enabling never restarts a manually paused video");
@@ -144,6 +221,7 @@ class NativeFlagsTests(unittest.TestCase):
      try{BackgroundPlayback.getBoolean(broken,"unrelated",false);throw new AssertionError("native exception swallowed");}catch(RuntimeException e){check(e==failure,"original exception is preserved");}
      Flags.set(Flags.KEY_BACKGROUND,false);
      check(!Flags.isOn(Flags.KEY_BACKGROUND)&&Flags.forcedInt("background_play_enable")==null&&Flags.flag("background_play_enable",7)==7,"off clears the override and restores the native experiment");
+     check(!BackgroundPlayback.repeatOnHandoff(new Object())&&!BackgroundPlayback.isRepeatingFeed(nextSession),"a native handoff with Mi disabled clears the repeat claim");
      check(!BackgroundPlayback.getBoolean(nativePrefs,"long_term_bg_play_enable",false),"off restores the unchanged native preference");
      check(BackgroundPlayback.mode(1)==1&&com.ss.android.ugc.aweme.backgroundplay.service.BackgroundPlayServiceImpl.stops==1,"off immediately restores the original mode and ends the active native session");
      Flags.set(Flags.KEY_BACKGROUND,false);

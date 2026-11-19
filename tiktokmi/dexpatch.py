@@ -238,12 +238,25 @@ BACKGROUND_MODE_CLASS = "LX/08gb;"
 BACKGROUND_MANAGER = "LX/1KNj;"
 BACKGROUND_SERVICE = "Lcom/ss/android/ugc/aweme/backgroundplay/service/BackgroundPlayServiceImpl;"
 BACKGROUND_MEDIA = "LX/0qf1;"
+BACKGROUND_FEED_CONTEXT = "LX/0HlW;"
+BACKGROUND_CONTEXT = "LX/0qf8;"
+BACKGROUND_CONTROLLER = "LX/0qf0;"
+BACKGROUND_LISTENER = "LX/0qez;"
+BACKGROUND_PLAYER = "LX/0qUa;"
+BACKGROUND_HOOK = "Lmi/tiktokmi/BackgroundPlayback;"
 BACKGROUND_MEDIA_STOP = BACKGROUND_MEDIA + "->LIZLLL(Z)V"
+BACKGROUND_PAUSE_LOOP = BACKGROUND_MEDIA + "->margytPauseLoopingFeed()V"
+BACKGROUND_REPEAT_START = BACKGROUND_HOOK + "->repeatOnHandoff(Ljava/lang/Object;)Z"
+BACKGROUND_REPEAT_CHECK = BACKGROUND_HOOK + "->isRepeatingFeed(Ljava/lang/Object;)Z"
 BACKGROUND_MODE_LABEL = "native live background mode"
 BACKGROUND_STOP_LABEL = "native background stop bridge"
+BACKGROUND_REPEAT_LABEL = "native background repeat"
+BACKGROUND_COMPLETE_LABEL = "native background completion"
+BACKGROUND_RETURN_LABEL = "native background return"
+BACKGROUND_LOOP_LABELS = (BACKGROUND_REPEAT_LABEL, BACKGROUND_COMPLETE_LABEL, BACKGROUND_RETURN_LABEL)
 ANCHORED_SOURCES.append((BACKGROUND_ANCHOR, "Lcom/bytedance/keva/Keva;", "getBoolean",
     "(Ljava/lang/String;Z)Z", "(Lcom/bytedance/keva/Keva;Ljava/lang/String;Z)Z",
-    "Lmi/tiktokmi/BackgroundPlayback;"))
+    BACKGROUND_HOOK))
 
 # TikTok 47.2.41's feed touch listener. The callback below is inserted only in
 # this one method after the multi-touch early return; no global touch dispatch
@@ -1374,12 +1387,13 @@ def rewrite_background_switch(root: str, dex: Optional[bytes] = None) -> Dict[st
                 if (not re.search(r"(?m)^\.field [^\n]*static[^\n]* LJIIL:LX/1KNj;", manager)
                         or not re.search(r"(?m)^\.method public (?:final )?LIZIZ\(\)V", manager)):
                     raise RuntimeError("Native background manager teardown has moved")
-                # false is the native stop path that does not resume the video.
-                # Stop media first; the manager's own cleanup otherwise resumes it.
+                # Pause an active Mi loop, then use the native non-resuming stop path.
+                # Stop media before the manager's cleanup can resume it.
                 text += ("\n.method public static margytStopBackground()V\n"
                          "    .registers 2\n"
                          "    sget-object v0, " + BACKGROUND_MANAGER + "->LJIIL:" + BACKGROUND_MANAGER + "\n"
                          "    if-eqz v0, :margyt_bg_done\n"
+                         "    invoke-static {}, " + BACKGROUND_PAUSE_LOOP + "\n"
                          "    const/4 v1, 0x0\n"
                          "    invoke-static {v1}, " + BACKGROUND_MEDIA_STOP + "\n"
                          "    invoke-virtual {v0}, " + BACKGROUND_MANAGER + "->LIZIZ()V\n"
@@ -1388,6 +1402,128 @@ def rewrite_background_switch(root: str, dex: Optional[bytes] = None) -> Dict[st
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text)
                 counts[BACKGROUND_STOP_LABEL] = 1
+    return counts
+
+
+def rewrite_background_loop(root: str, dex: Optional[bytes] = None) -> Dict[str, int]:
+    """Keep native single-video looping across the app's audio-only handoff."""
+    counts: Dict[str, int] = {}
+    active = BACKGROUND_MEDIA + "->margytRepeatingFeed()Z"
+    if dex is None or defines(dex, BACKGROUND_MEDIA):
+        path = _class_file(root, BACKGROUND_MEDIA)
+        if path:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            set_loop = f"margytSetBackgroundLoop({BACKGROUND_PLAYER}Z{BACKGROUND_CONTEXT})V"
+            resume = f"margytResumeAfterBackground({BACKGROUND_PLAYER})V"
+            # Obfuscated names can belong to unrelated classes in the Lite build.
+            if f" LIZLLL:{BACKGROUND_CONTEXT}\n" in text and ".method private static " + set_loop not in text:
+                def replace_call(source, signature, original, replacement, extra_args=""):
+                    method = re.search(
+                        r"(?ms)^\.method public static (?:final )?" + re.escape(signature) + r"\n.*?^\.end method",
+                        source)
+                    if method is None:
+                        raise RuntimeError("Native background method has moved: " + signature)
+                    body, hits = re.subn(
+                        r"(?m)^([ \t]*)invoke-interface \{([^}\n]+)\}, " + re.escape(original) + r"[ \t]*$",
+                        lambda call: f"{call[1]}invoke-static {{{call[2]}{extra_args}}}, {BACKGROUND_MEDIA}->{replacement}",
+                        method[0])
+                    if hits != 1:
+                        raise RuntimeError("Native background call has moved: " + original)
+                    return source[:method.start()] + body + source[method.end():]
+
+                text = replace_call(text, f"LIZJ({BACKGROUND_CONTEXT})V", BACKGROUND_PLAYER + "->setLoop(Z)V",
+                                    set_loop, ", p0")
+                text = replace_call(text, "LIZIZ(Z)V", BACKGROUND_PLAYER + "->resume()V", resume)
+                # The context identifies one actual take-over. Library queues and TikTok's own
+                # opt-in continue using their original repeat argument and completion behavior.
+                text += f"""
+.method private static {set_loop}
+    .registers 4
+    instance-of v0, p2, {BACKGROUND_FEED_CONTEXT}
+    if-eqz v0, :apply
+    invoke-static {{p2}}, {BACKGROUND_REPEAT_START}
+    move-result v0
+    or-int/2addr p1, v0
+    :apply
+    invoke-interface {{p0, p1}}, {BACKGROUND_PLAYER}->setLoop(Z)V
+    return-void
+.end method
+
+.method public static margytRepeatingFeed()Z
+    .registers 1
+    sget-boolean v0, {BACKGROUND_MEDIA}->LIZJ:Z
+    if-eqz v0, :done
+    sget-object v0, {BACKGROUND_MEDIA}->LIZLLL:{BACKGROUND_CONTEXT}
+    invoke-static {{v0}}, {BACKGROUND_REPEAT_CHECK}
+    move-result v0
+    :done
+    return v0
+.end method
+
+.method private static {resume}
+    .registers 2
+    invoke-static {{}}, {active}
+    move-result v0
+    if-eqz v0, :resume
+    sget-object v0, {BACKGROUND_MEDIA}->LJI:{BACKGROUND_CONTROLLER}
+    iget-boolean v0, v0, {BACKGROUND_CONTROLLER}->LJII:Z
+    if-eqz v0, :done
+    :resume
+    invoke-interface {{p0}}, {BACKGROUND_PLAYER}->resume()V
+    :done
+    return-void
+.end method
+
+.method public static margytPauseLoopingFeed()V
+    .registers 1
+    invoke-static {{}}, {active}
+    move-result v0
+    if-eqz v0, :done
+    sget-object v0, {BACKGROUND_MEDIA}->LJI:{BACKGROUND_CONTROLLER}
+    iget-object v0, v0, {BACKGROUND_CONTROLLER}->LIZ:{BACKGROUND_PLAYER}
+    if-eqz v0, :done
+    invoke-interface {{v0}}, {BACKGROUND_PLAYER}->pause()V
+    :done
+    return-void
+.end method
+"""
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                counts[BACKGROUND_REPEAT_LABEL] = 1
+                counts[BACKGROUND_RETURN_LABEL] = 1
+
+    if dex is None or defines(dex, BACKGROUND_LISTENER):
+        path = _class_file(root, BACKGROUND_LISTENER)
+        if path:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if f" LL:{BACKGROUND_CONTROLLER}\n" in text and active not in text:
+                def guard_completion(match):
+                    body = match[0]
+                    entry = f"    sget-object v0, {BACKGROUND_MEDIA}->LIZ:{BACKGROUND_MEDIA}"
+                    if (body.count(entry) != 1 or BACKGROUND_PLAYER + "->seek(F)V" not in body
+                            or BACKGROUND_CONTROLLER + "->LIZLLL(I)V" not in body):
+                        raise RuntimeError("Native background completion has moved")
+                    # Only this listener's end-of-item pause is bypassed. The player itself repeats.
+                    return body.replace(entry, f"""    iget-object v0, p0, {BACKGROUND_LISTENER}->LL:{BACKGROUND_CONTROLLER}
+    sget-object v1, {BACKGROUND_MEDIA}->LJI:{BACKGROUND_CONTROLLER}
+    if-ne v0, v1, :margyt_native_completion
+    invoke-static {{}}, {active}
+    move-result v0
+    if-eqz v0, :margyt_native_completion
+    return-void
+
+    :margyt_native_completion
+{entry}""", 1)
+
+                text, hits = re.subn(r"(?ms)^\.method public final onPlayCompleted\(Ljava/lang/String;\)V\n.*?^\.end method",
+                                     guard_completion, text)
+                if hits != 1:
+                    raise RuntimeError("Native background completion listener is missing")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                counts[BACKGROUND_COMPLETE_LABEL] = 1
     return counts
 
 
@@ -1878,6 +2014,8 @@ def carries_an_anchor(dex: bytes) -> bool:
             or defines(dex, "Lcom/ss/android/ugc/aweme/feed/model/Video;")
             or defines(dex, BACKGROUND_MODE_CLASS)
             or defines(dex, BACKGROUND_SERVICE)
+            or defines(dex, BACKGROUND_MEDIA)
+            or defines(dex, BACKGROUND_LISTENER)
             or b"onSurfaceTextureUpdated" in dex
             or FEED_ITEM_LIST.encode() in dex
             or b"Lcom/ss/android/ugc/aweme/comment/longpresspanel/ui/CommentLongPressFragment;" in dex
@@ -2372,7 +2510,7 @@ def dex_format(dex: bytes) -> str:
 def rewrite_targets() -> List[str]:
     """Every static the rewrites point at, as `Lowner;->name(descriptor)`."""
     out = ["%s->accent()I" % ACCENT]
-    out.append("Lmi/tiktokmi/BackgroundPlayback;->mode(I)I")
+    out.extend([BACKGROUND_HOOK + "->mode(I)I", BACKGROUND_REPEAT_START, BACKGROUND_REPEAT_CHECK])
     out.append("%s->setAnimation(Ljava/lang/Object;Ljava/lang/String;)V" % ACCENT)
     for name, _original, replacement in TARGETS:
         out.append("%s->%s%s" % (REGION, name, replacement))
@@ -2583,6 +2721,7 @@ def rewrite_everything(root: str, literals: Optional[Dict[str, str]] = None,
     counts.update(rewrite_models(root))
     counts.update(rewrite_flag_reader(root, dex))
     counts.update(rewrite_background_switch(root, dex))
+    counts.update(rewrite_background_loop(root, dex))
     counts.update(rewrite_hdr_switch(root, dex))
     counts.update(rewrite_settings_row(root, dex))
     counts.update(rewrite_starts(root, dex))
