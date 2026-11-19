@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -28,6 +29,7 @@ final class LabSubtitleWindow {
     private final FrameLayout host;
     private final SharedPreferences preferences;
     private final Runnable dismissed;
+    private final ViewTreeObserver.OnPreDrawListener preDraw = this::verifyLayout;
     private final Rect bounds = new Rect();
     private FrameLayout card;
     private LinearLayout panel, header, body, pager;
@@ -66,7 +68,7 @@ final class LabSubtitleWindow {
         this.dismissed = dismissed;
         preferences = LabConfig.prefs(activity);
         host.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (card != null && card.getParent() == host) layout();
+            if (isVisible()) relayout();
         });
     }
 
@@ -108,6 +110,16 @@ final class LabSubtitleWindow {
         dismissedKey = "";
     }
 
+    void displayFailed(RuntimeException failure) {
+        dismissedKey = sourceKey;
+        hide();
+        card = null;
+        buttons.clear();
+        styleKey = "";
+        hasPlaybackState = false;
+        Diary.note("lab subtitle display: " + failure.getClass().getSimpleName());
+    }
+
     boolean isVisible() { return card != null && card.getParent() == host && card.getVisibility() == View.VISIBLE; }
 
     private void create() {
@@ -137,7 +149,15 @@ final class LabSubtitleWindow {
         readingArea = new ScrollView(activity); readingArea.setFillViewport(false);
         readingArea.addView(body, new ScrollView.LayoutParams(-1, -2));
         panel.addView(readingArea, new LinearLayout.LayoutParams(-1, 0, 1));
-        card.getViewTreeObserver().addOnPreDrawListener(this::verifyLayout);
+        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                view.getViewTreeObserver().addOnPreDrawListener(preDraw);
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                ViewTreeObserver observer = view.getViewTreeObserver();
+                if (observer.isAlive()) observer.removeOnPreDrawListener(preDraw);
+            }
+        });
         pager = LabUi.row(activity); pager.setGravity(Gravity.CENTER);
         previous = icon("back", "上一屏字幕", () -> manualPage(-1)); nextPage = icon("back", "下一屏字幕", () -> manualPage(1)); nextPage.setRotation(180);
         pageLabel = LabUi.textExact(activity, "", 10, -1); pager.addView(previous); pager.addView(pageLabel); pager.addView(nextPage);
@@ -171,7 +191,7 @@ final class LabSubtitleWindow {
     }
 
     private int mode() {
-        int value = preferences.getInt("subtitle_mode", 3) & 3;
+        int value = LabSubtitleTextStyle.integer(preferences, "subtitle_mode", 3) & 3;
         return value == 0 ? 3 : value;
     }
 
@@ -278,9 +298,19 @@ final class LabSubtitleWindow {
         // one bilingual line cannot fit in the usable screen area.
         layoutRepairs++;
         layoutExtra += overflow;
-        layout();
+        if (!relayout()) return true;
         card.requestLayout();
         return false;
+    }
+
+    private boolean relayout() {
+        try {
+            layout();
+            return true;
+        } catch (RuntimeException failure) {
+            displayFailed(failure);
+            return false;
+        }
     }
 
     private View.OnTouchListener gesture(boolean resize) {
@@ -408,8 +438,12 @@ final class LabSubtitleWindow {
     }
 
     private float normal(String key, float fallback) {
-        float value = preferences.getFloat(key, fallback);
-        return Float.isNaN(value) || Float.isInfinite(value) ? fallback : Math.max(0, Math.min(1, value));
+        try {
+            float value = preferences.getFloat(key, fallback);
+            return Float.isNaN(value) || Float.isInfinite(value) ? fallback : Math.max(0, Math.min(1, value));
+        } catch (ClassCastException invalid) {
+            return fallback;
+        }
     }
 
     private void saveGeometry() {

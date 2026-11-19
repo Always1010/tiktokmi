@@ -145,26 +145,50 @@ final class LabOverlay {
         bubble.setContentDescription(label);if(Build.VERSION.SDK_INT>=26)bubble.setTooltipText(label);
     }
     private void renderSubtitles() {
-        boolean wanted=CAPTIONS.wanted(activity,selectedKey);
-        if(record==null||!record.scope.equals(LabPlayback.scope())||!record.key().equals(selectedKey)||!record.hasSubtitles()||!wanted||(!LabPlayback.visible(activity)||LabPanels.shown(activity))){subtitles.hide();return;}
-        subtitles.render(record,LabPlayback.position(),record.durationMs>0?record.durationMs:LabPlayback.duration(),LabPlayback.playing());
+        try {
+            if (record == null || !record.scope.equals(LabPlayback.scope()) || !record.key().equals(selectedKey)
+                || !record.hasSubtitles() || !CAPTIONS.wanted(activity, selectedKey)
+                || !LabPlayback.visible(activity) || LabPanels.shown(activity)) {
+                subtitles.hide();
+                return;
+            }
+            long duration = record.durationMs > 0 ? record.durationMs : LabPlayback.duration();
+            subtitles.render(record, LabPlayback.position(), duration, LabPlayback.playing());
+        } catch (RuntimeException failure) {
+            subtitles.displayFailed(failure);
+        }
     }
     private void load() {
-        if(current!=this||selectedKey.isEmpty())return;
-        if(loading){reload=true;return;}
-        loading=true;reload=false;long token=revision;String scope=LabPlayback.scope(),id=LabPlayback.id();Context app=activity.getApplicationContext();long storageRevision=LabStore.coverRevision();
-        LabRecord fresh=LabPlayback.snapshot();
-        if(!Lab.enqueue(()->{
-            LabRecord loaded=null;boolean savedVideo=false;
-            try{loaded=LabStore.get(app,scope,id);if(loaded!=null&&fresh!=null&&fresh.key().equals(loaded.key()))loaded=LabStore.remember(app,fresh,storageRevision);if(loaded!=null)savedVideo=LabStore.offline(app,loaded);}catch(Exception ignored){}
-            LabRecord result=loaded;boolean resultOffline=savedVideo;
-            Lab.MAIN.post(()->{
-                loading=false;
-                if(current!=this)return;
-                if(token==revision&&scope.equals(LabPlayback.scope())&&id.equals(LabPlayback.id())){record=result;offline=resultOffline;renderSubtitles();refreshMenuState();}
-                if(reload||token!=revision){reload=false;load();}
+        if (current != this || selectedKey.isEmpty()) return;
+        String scope = LabPlayback.scope(), id = LabPlayback.id();
+        if (!selectedKey.equals(scope + ":" + id)) return;
+        if (loading) { reload = true; return; }
+        loading = true;
+        reload = false;
+        long token = revision;
+        Context app = activity.getApplicationContext();
+        // Swiping only reads the library. Lab.current refreshes metadata for explicit video actions.
+        if (!Lab.enqueue(() -> {
+            LabRecord loaded = null;
+            boolean savedVideo = false;
+            try {
+                loaded = LabStore.get(app, scope, id);
+                if (loaded != null) savedVideo = LabStore.offline(app, loaded);
+            } catch (RuntimeException ignored) { }
+            LabRecord result = loaded;
+            boolean resultOffline = savedVideo;
+            Lab.MAIN.post(() -> {
+                loading = false;
+                if (current != this || activity.isFinishing() || activity.isDestroyed()) return;
+                if (token == revision && scope.equals(LabPlayback.scope()) && id.equals(LabPlayback.id())) {
+                    record = result;
+                    offline = resultOffline;
+                    renderSubtitles();
+                    refreshMenuState();
+                }
+                if (reload || token != revision) load();
             });
-        })){loading=false;reload=true;}
+        })) { loading = false; reload = true; }
     }
     private void download() {
         if(downloadRequest!=null)return;

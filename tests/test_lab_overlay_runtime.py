@@ -166,7 +166,8 @@ class LabConfig{
 """,
     "mi/tiktokmi/Lab.java": """package mi.tiktokmi;
 class Lab{
- static boolean enabled(){return true;}static final Main MAIN=new Main();static class Main{void post(Runnable r){r.run();}}
+ static boolean enabled(){return true;}static final Main MAIN=new Main();
+ static class Main{boolean delayed;final java.util.Queue<Runnable> pending=new java.util.ArrayDeque<>();void post(Runnable r){if(delayed)pending.add(r);else r.run();}}
  static boolean accepting=true,delayed;static final java.util.Queue<Runnable> tasks=new java.util.ArrayDeque<>();
  static void io(Runnable r){enqueue(r);}static boolean enqueue(Runnable r){if(!accepting)return false;if(delayed)tasks.add(r);else r.run();return true;}
  static boolean failCurrent,delayCurrent;static final java.util.Queue<Runnable> reads=new java.util.ArrayDeque<>();
@@ -189,13 +190,26 @@ class LabUi{static final int DARK=0,INK=0xFF111111;static int dp(android.content
 """,
     "mi/tiktokmi/LabPlayback.java": """package mi.tiktokmi;
 class LabPlayback{static boolean showing;static boolean visible(android.app.Activity a){return showing;}
- static String owner="account",selected="video";static String id(){return selected;}static String scope(){return owner;}static LabRecord snapshot(){return null;}
+ static String owner="account",selected="video";static boolean hasMetadata;
+ static String id(){return selected;}static String scope(){return owner;}static LabRecord snapshot(){return hasMetadata?new LabRecord():null;}
  static long position(){return 0;}static long duration(){return 0;}static boolean playing(){return false;}}
 """,
-    "mi/tiktokmi/LabSubtitleWindow.java": "package mi.tiktokmi;class LabSubtitleWindow{boolean visible;final Runnable close;LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){this.close=close;}void hide(){visible=false;}void restore(){}boolean isVisible(){return visible;}void render(LabRecord r,long p,long d,boolean playing){visible=true;}}",
+    "mi/tiktokmi/LabSubtitleWindow.java": '''package mi.tiktokmi;class LabSubtitleWindow{
+ static boolean failRender;boolean visible;final Runnable close;
+ LabSubtitleWindow(android.app.Activity a,android.widget.FrameLayout host,Runnable close){this.close=close;}
+ void hide(){visible=false;}void restore(){}boolean isVisible(){return visible;}
+ void render(LabRecord r,long p,long d,boolean playing){visible=true;if(failRender)throw new IllegalStateException("injected view failure");}
+ void displayFailed(RuntimeException failure){hide();}
+}''',
     "mi/tiktokmi/LabRecord.java": 'package mi.tiktokmi;class LabRecord{static boolean captions;String scope=LabPlayback.owner,id=LabPlayback.id(),summary="",visualSummary="";boolean favorite;long durationMs;String key(){return scope+":"+id;}boolean hasSubtitles(){return captions;}boolean bilingualComplete(){return captions;}}',
     "mi/tiktokmi/LabJobs.java": 'package mi.tiktokmi;class LabJobs{static class Task{boolean busy;}static java.util.List<Task> tasks(String scope){return java.util.Collections.emptyList();}static String activity(String scope){return "处理中 0 · 等待中 0";}static boolean canSummarize(LabRecord r){return !working||generations>0;}static void addListener(Runnable r){}static void removeListener(Runnable r){}static boolean anyBusy(String scope){return false;}static boolean working;static int downloads,generations;static boolean busy(LabRecord r){return working;}static String kind(LabRecord r){return generations>0?"subtitles":"download";}static String status(LabRecord r){return working?"等待处理":"任务队列已满，请稍后重试";}static void download(android.app.Activity a,LabRecord r){downloads++;working=true;}static void cancel(LabRecord r){}static void generate(android.app.Activity a,LabRecord r){generations++;working=true;}}',
-    "mi/tiktokmi/LabStore.java": "package mi.tiktokmi;class LabStore{static long coverRevision(){return 0;}static boolean saved;static boolean offline(android.content.Context c,LabRecord r){return saved;}static int reads,updates;static boolean favorite,failWrite;static LabRecord get(android.content.Context c,String scope,String id){reads++;LabRecord r=new LabRecord();r.favorite=favorite;return r;}static LabRecord remember(android.content.Context c,LabRecord r,long revision){return r;}static LabRecord updateIfPresent(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){if(failWrite)throw new RuntimeException();updates++;LabRecord record=new LabRecord();record.favorite=favorite;action.accept(record);favorite=record.favorite;return record;}}",
+    "mi/tiktokmi/LabStore.java": '''package mi.tiktokmi;class LabStore{
+ static long coverRevision(){return 0;}static boolean saved;static boolean offline(android.content.Context c,LabRecord r){return saved;}
+ static int reads,updates,refreshes;static boolean favorite,failWrite;
+ static LabRecord get(android.content.Context c,String scope,String id){reads++;LabRecord r=new LabRecord();r.scope=scope;r.id=id;r.favorite=favorite;return r;}
+ static LabRecord remember(android.content.Context c,LabRecord r,long revision){refreshes++;r.favorite=favorite;return r;}
+ static LabRecord updateIfPresent(android.content.Context c,String scope,String id,java.util.function.Consumer<LabRecord> action){if(failWrite)throw new RuntimeException();updates++;LabRecord record=new LabRecord();record.favorite=favorite;action.accept(record);favorite=record.favorite;return record;}
+}''',
     "mi/tiktokmi/LabBubbleView.java": "package mi.tiktokmi;class LabBubbleView extends android.widget.ImageButton{LabBubbleView(android.content.Context c,Runnable action){super(c);setOnClickListener(v->action.run());}void appearance(int size,int opacity){}void tasks(int count){}void working(boolean working){}void stop(){}}",
     "mi/tiktokmi/LabBubbleAppearance.java": "package mi.tiktokmi;class LabBubbleAppearance{static int size(android.content.Context c){return 36;}static int opacity(android.content.Context c){return 75;}static int touchSize(android.content.Context c){return 48;}}",
     "mi/tiktokmi/LabSummaryWindow.java": 'package mi.tiktokmi;class LabSummaryWindow{static final String SCREENSHOTS="summary_include_screenshots";static void dismiss(android.app.Activity a){}static void accountChanged(){}static void playbackChanged(){}static boolean canOpen=true;static boolean tryShowForPlayback(android.app.Activity a,LabRecord r,boolean visual){return canOpen;}}',
@@ -350,6 +364,27 @@ public class Test{
    Lab.accepting=true;LabOverlay.playbackChanged();
    check(field(overlay,"record")!=null&&LabStore.reads==1,"next playback observation retries the rejected read");
    LabOverlay.playbackChanged();check(LabStore.reads==1,"successful read clears the pending retry");
+  }else if(scenario.equals("savedVideo")){
+   LabPlayback.hasMetadata=true;LabStore.favorite=true;Lab.MAIN.delayed=true;
+   create(true,false,false);Object overlay=field(LabOverlay.class,"current");
+   LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
+   Lab.MAIN.pending.remove().run();
+   check(((LabRecord)field(overlay,"record")).favorite&&!window.isVisible(),"a saved favorite without captions keeps playback visible");
+   check(LabStore.reads==1&&LabStore.refreshes==0,"passive playback reads the saved record without rewriting it");
+   LabRecord.captions=true;LabPlayback.selected="next";show();
+   LabPlayback.selected="newer";show();
+   Lab.MAIN.pending.remove().run();
+   check(field(overlay,"record")==null&&!window.isVisible(),"a late result cannot bind captions to a different video");
+   Lab.MAIN.pending.remove().run();
+   check(window.isVisible()&&((LabRecord)field(overlay,"record")).id.equals("newer"),"the newest saved video's captions load after a fast swipe");
+  }else if(scenario.equals("failedCaptionRestore")){
+   LabRecord.captions=true;Lab.MAIN.delayed=true;LabSubtitleWindow.failRender=true;
+   create(false,false,false);Object overlay=field(LabOverlay.class,"current");
+   LabSubtitleWindow window=(LabSubtitleWindow)field(overlay,"subtitles");
+   Lab.MAIN.pending.remove().run();
+   check(field(LabOverlay.class,"current")==overlay&&!window.isVisible(),"a saved caption view error leaves the player and bubble attached");
+   LabSubtitleWindow.failRender=false;LabPlayback.selected="next";show();Lab.MAIN.pending.remove().run();
+   check(window.isVisible()&&LabConfig.autoCaptions(activity),"a failure on one video preserves automatic captions for the next video");
   }else if(scenario.equals("hidden")){
    // Placement while GONE must not use a zero-sized child and remain offscreen
    // after the host has already completed its only size-changing layout.
@@ -410,7 +445,7 @@ class LabOverlayRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions", "panels", "tools", "offline", "menuActions", "consentMenu"):
+            for scenario in ("hidden", "edges", "resize", "rtl", "malformed", "cancel", "legacy", "queue", "accountActions", "captions", "panels", "tools", "offline", "menuActions", "consentMenu", "savedVideo", "failedCaptionRestore"):
                 with self.subTest(scenario=scenario):
                     result = subprocess.run(["java", "-cp", str(work), "mi.tiktokmi.Test", scenario], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
